@@ -1198,7 +1198,7 @@
           <span class="developer-dot" aria-hidden="true"></span>
           <a href="https://github.com/MaydayV" rel="noopener">MaydayV</a>
         </div>
-        <p class="hero-note">v3.1.6 修复 DeepSeek 与深色跟随主题下 AI 速读胶囊异常、左侧抽屉与头像弹层未翻译问题，大幅提升首屏与翻页翻译速度，同步上游 7 项词库路由修复并统一设置页操作栏。</p>
+        <p class="hero-note">v3.1.6 修复 DeepSeek 及深色/跟随系统主题下 AI 速读胶囊白屏问题，大幅提升界面翻译响应速度，完善侧边栏与头像菜单汉化，并全面适配设置页与弹窗深色模式。</p>
       </div>
     </section>
 
@@ -1276,7 +1276,7 @@
           <article class="card">
             <span class="card-label">界面与阅读</span>
             <h3>极速词库 & 双语正文</h3>
-            <p>覆盖 289 类 GitHub 页面、顶栏抽屉与弹窗，毫秒级本地汉化；默认优先显示仓库原生中文 README，并支持 About、Discussions、Issue、PR 与 Release 双语对照阅读。</p>
+            <p>覆盖 GitHub 全站常用页面、侧边栏抽屉与弹窗，响应迅速；默认优先显示仓库原生中文 README，并支持 About、Discussions、Issue、PR 与 Release 双语对照阅读。</p>
           </article>
           <article class="card">
             <span class="card-label">输出与协作</span>
@@ -1337,11 +1337,11 @@
               <time class="changelog-date" datetime="2026-12-05">2026-12-05</time>
             </div>
             <ul class="changelog-points">
-              <li>修复 DeepSeek 及系统深色/跟随系统主题下 AI 速读胶囊白屏、React 重挂载导致按钮卡死及讨论区/协作润色深色样式适配问题。</li>
-              <li>同步上游 <code>maboloshi/github-chinese</code> 最新 7 项词库与路由修复（含企业账单、导航栏与仓库设置等页面，覆盖 289 个页面规则）。</li>
-              <li>全面加固翻译引擎与安全边界：支持页面切换即时取消在途翻译、HTTP 429 退避重试、推理模型思考标签与多模态字段过滤、火山方舟与 Kimi 国内站兼容、代理请求体积/凭据/来源校验、本地缓存 O(N) 体积裁剪与 HTML/SVG 净化加固。</li>
-              <li>修复 Primer 左侧抽屉/头像等非搜索弹层（<code>header.AppHeader</code> 及 <code>[role="dialog"]</code>）未翻译及首屏/软导航防抖重扫导致翻译变慢的问题。</li>
-              <li>优化设置页、词库维护与弹窗体验：合并“恢复默认值 → 测试连通性 → 保存设置”底部操作栏并明确先测试后保存状态提示；支持深色模式与无障碍键盘导航、跨服务商切换自动清空旧 API Key、未保存草稿防覆盖、导出词条不泄露排除路径、大词库分页搜索与全局事件监听去重防泄漏。</li>
+              <li>修复深色及「跟随系统」主题下，使用 DeepSeek 等接口时 AI 速读胶囊白屏、按钮卡在加载中以及讨论区/协作润色样式异常的问题</li>
+              <li>显著提升首屏加载与页面切换时的界面翻译速度，完善左侧导航抽屉与右上角头像菜单汉化</li>
+              <li>同步社区最新词库，补充企业账单、导航栏与仓库设置等页面翻译</li>
+              <li>优化翻译接口兼容性与稳定性：兼容火山方舟与 Kimi 国内站，支持切换页面自动取消未完成翻译、触发限流时自动重试，并自动过滤推理模型多余的思考内容</li>
+              <li>优化设置页与弹窗体验：合并「测试连通性」与「保存设置」操作栏并明确操作顺序；全面适配深色模式，支持大词库分页搜索，切换服务商自动清空旧密钥并保护未保存输入</li>
               <li>Chrome、Edge、Firefox 三端同步更新</li>
             </ul>
           </li>
@@ -1351,11 +1351,11 @@
               <time class="changelog-date" datetime="2026-11-24">2026-11-24</time>
             </div>
             <ul class="changelog-points">
-              <li>新增“优先显示仓库已有中文 README”（默认开启）：自动识别仓库中文 README 并在安全净化后展示，完整保留中文目录锚点，支持一键切换英文原文或改用 API 翻译</li>
-              <li>新增“词库与维护”面板及弹窗快捷排除：支持按页面范围管理/导入导出自定义精确词条、排除指定页面或路径、可选本地界面漏译记录与导出，以及配置备份与恢复（默认不含 API Key，变更接口域名自动清空旧密钥）</li>
-              <li>内置并默认选用哔哩哔哩翻译（Bilibili Index-Translate 免费免 Key 服务，默认本地桥接 <code>http://127.0.0.1:8080/v1</code>，提供免安装 Python 的 Win <code>.exe</code> / macOS <code>.app</code> 一键托盘代理，支持可选 API Key、协作润色、AI 速读与自定义端口保留），适配异常响应、瞬态 502/503/504 重试与本地代理断连提示，修复设置页保存前“测试连通性”被拦截及接口地址含空白字符的问题；精简冗余顶层主机权限并强化后台代理来源与域名校验</li>
-              <li>全面加固 README、AI 速读胶囊（TL;DR）、Issue/PR/Release 讨论区翻译与开源协作润色助手：修复品牌/技术栈/架构标签误判重翻、渐进式翻译并发控制与 Token 统计、Monorepo 子目录缓存隔离、跨仓库软导航状态残留及行内编辑失效问题</li>
-              <li>补强 React 顶部全局导航防重入与自定义词条写入保护，修复多处内置词库正则遮蔽与未锚定误译（PR、Release、Forks、Gist、Marketplace、Codespaces 等）及页面路由边界识别</li>
+              <li>新增「优先显示仓库已有中文 README」（默认开启）：自动识别并展示仓库自带的中文说明文档，支持保留目录跳转并一键切换回英文原文或改用接口翻译</li>
+              <li>新增「词库与维护」面板及弹窗快捷排除：支持按页面范围管理、导入导出自定义词条、配置排除页面、可选本机界面漏译记录反馈，以及配置备份与恢复（备份默认不包含密钥）</li>
+              <li>默认选用哔哩哔哩翻译（免费免 Key，附 Win / macOS 一键桌面托盘代理），同时支持可选 API Key 与自定义代理端口，并优化网络异常重试与断连提示</li>
+              <li>全面优化 README、AI 速读胶囊（TL;DR）、Issue / PR / Release 讨论区翻译与开源协作润色助手：减少品牌与技术词误翻，提升长文档分批翻译稳定性与多仓库缓存隔离体验</li>
+              <li>完善顶部导航栏与多种页面细节翻译（覆盖 PR、Release、Forks、Gist、Marketplace、Codespaces 等）</li>
               <li>Chrome、Edge、Firefox 三端同步更新</li>
             </ul>
           </li>
@@ -1365,9 +1365,9 @@
               <time class="changelog-date" datetime="2026-11-17">2026-11-17</time>
             </div>
             <ul class="changelog-points">
-              <li>修复下拉菜单、列表框和对话框等弹层动态更新后的文案漏译，同时保护顶部搜索框输入和查询回显</li>
-              <li>补充新版议题/拉取请求详情、评论编辑器、工件操作及新版首页词条</li>
-              <li>完善精细化个人访问令牌权限预览翻译，支持动态权限更新和较长权限说明</li>
+              <li>修复下拉菜单、列表框与对话框等动态弹出界面的漏译问题</li>
+              <li>补充新版议题与拉取请求详情、评论编辑器、操作记录及新版首页词条</li>
+              <li>完善精细化个人访问令牌权限预览翻译，支持动态更新及较长权限说明</li>
               <li>Chrome、Edge、Firefox 三端同步更新</li>
             </ul>
           </li>
@@ -1377,12 +1377,10 @@
               <time class="changelog-date" datetime="2026-11-07">2026-11-07</time>
             </div>
             <ul class="changelog-points">
-              <li>修复相对时间规则将 <code>a second monitor</code> 等普通文本误译为时间的问题</li>
-              <li>保留 Less 样式表语言名称，避免被翻译成“更少”</li>
-              <li>补充未登录首页的工作流、导航和开发者社区词条</li>
-              <li>补齐仓库项目空状态及拉取请求搜索说明的拆分文本词条</li>
-              <li>修复仓库拉取请求侧栏中的筛选项漏译</li>
-              <li>Chrome、Edge、Firefox 三端同步更新，并保持顶部搜索框翻译和展开效果不变</li>
+              <li>修复部分含 <code>second</code> 等词汇的普通英文文本被误判为相对时间的问题</li>
+              <li>保留 <code>Less</code> 等样式表语言与专有名词原文，避免误译为“更少”</li>
+              <li>补充未登录首页、仓库项目空状态与拉取请求侧栏筛选项等界面词条</li>
+              <li>Chrome、Edge、Firefox 三端同步更新</li>
             </ul>
           </li>
         </ol>
@@ -1395,8 +1393,8 @@
                 <time class="changelog-date" datetime="2026-10-29">2026-10-29</time>
               </div>
               <ul class="changelog-points">
-                <li>修复 README 表格中的 PowerToys、Cursor 等产品/工具链接被误判为未翻译的问题</li>
-                <li>完善品牌名、页面标题和技术字段的原文保护，减少无意义重试和 Token 消耗</li>
+                <li>修复 README 表格中 PowerToys、Cursor 等产品与工具链接被误判为未翻译的问题</li>
+                <li>完善品牌名、标题与技术标识的原文保护，减少无意义重试与额度消耗</li>
                 <li>Chrome、Edge、Firefox 三端同步更新</li>
               </ul>
             </li>
@@ -1406,9 +1404,9 @@
                 <time class="changelog-date" datetime="2026-10-29">2026-10-29</time>
               </div>
               <ul class="changelog-points">
-                <li>修复 README 参数说明中的 <code>slug</code>、<code>tags</code>、<code>title</code>、<code>content</code> 等技术字段被误判为未翻译的问题</li>
-                <li>完成 VS Code、React、Kubernetes、PyTorch 等大型英文仓库的实际 README 翻译验证</li>
-                <li>Chrome、Edge、Firefox 三端同步更新，并保持代码块、命令、路径和技术标识的原文保护</li>
+                <li>修复 README 参数说明中 <code>slug</code>、<code>tags</code>、<code>title</code> 等字段名称被误判为未翻译的问题</li>
+                <li>优化大型英文仓库 README 的翻译识别准确度与代码/命令/路径保护</li>
+                <li>Chrome、Edge、Firefox 三端同步更新</li>
               </ul>
             </li>
             <li class="changelog-item" id="v3-1-0">
@@ -1417,12 +1415,10 @@
                 <time class="changelog-date" datetime="2026-10-29">2026-10-29</time>
               </div>
               <ul class="changelog-points">
-                <li>修复 README 翻译初始化时序问题，确保配置读取完成后仍能触发 README 翻译</li>
-                <li>修复仓库页面类型短暂识别异常导致 README 翻译被跳过的问题</li>
-                <li>排除 GitHub 自动注入的代码复制按钮、命令、路径和技术标识，避免 README 被误判为“部分完成”</li>
-                <li>修复 GitHub README 外层容器 class 被误当成跳过区域，导致 README 任务数为 0 的问题</li>
-                <li>完善部分缓存恢复和失败节点补翻逻辑，刷新页面时只处理真正未翻译内容</li>
-                <li>Chrome、Edge、Firefox 三端同步更新，并保持顶部搜索框翻译、展开效果和输入保护不变</li>
+                <li>优化 README 翻译启动时机，确保读取设置与页面跳转后稳定触发翻译</li>
+                <li>自动排除代码复制按钮、常见命令与技术标识，避免页面被误判为「部分完成」</li>
+                <li>优化部分缓存恢复与失败节点补翻逻辑，刷新页面时仅补翻真正未完成的内容</li>
+                <li>Chrome、Edge、Firefox 三端同步更新</li>
               </ul>
             </li>
             <li class="changelog-item" id="v3-0-2">
@@ -1431,9 +1427,9 @@
                 <time class="changelog-date" datetime="2026-10-29">2026-10-29</time>
               </div>
               <ul class="changelog-points">
-                <li>修复 README 中 GitHub 自动注入的代码复制按钮文本被误计为未翻译节点的问题</li>
-                <li>增加常见命令、路径和技术内容识别，避免命令块导致 README 显示“部分完成”</li>
-                <li>Chrome、Edge、Firefox 三端同步更新并保持顶部搜索框翻译、展开效果和输入保护不变</li>
+                <li>修复代码复制按钮等页面自带控件文本被误计为未翻译内容的问题</li>
+                <li>增强常见命令、路径与技术内容识别，减少冗余翻译请求</li>
+                <li>Chrome、Edge、Firefox 三端同步更新</li>
               </ul>
             </li>
             <li class="changelog-item" id="v3-0-1">
@@ -1442,9 +1438,9 @@
                 <time class="changelog-date" datetime="2026-10-29">2026-10-29</time>
               </div>
               <ul class="changelog-points">
-                <li>修复 README、Issue、Pull Request 和 Release 部分翻译结果未写入缓存的问题，刷新页面时只重新请求失败或未翻译节点，避免重复消耗 Tokens</li>
-                <li>完善部分缓存命中与补翻逻辑，翻译完成后自动升级为完整缓存</li>
-                <li>Chrome、Edge、Firefox 三端同步更新，并保持顶部搜索框翻译、展开效果和输入保护不变</li>
+                <li>修复 README、Issue、Pull Request 和 Release 部分译文未缓存的问题，刷新页面时不再重复消耗已翻译部分的额度</li>
+                <li>完善局部缓存自动补全机制，补翻完成后自动升级为完整缓存</li>
+                <li>Chrome、Edge、Firefox 三端同步更新</li>
               </ul>
             </li>
             <li class="changelog-item" id="v3-0-0">
@@ -1453,12 +1449,12 @@
                 <time class="changelog-date" datetime="2026-10-22">2026-10-22</time>
               </div>
               <ul class="changelog-points">
-                <li>全新推出开源协作润色助手：内置 Bug 反馈、功能建议、讨论回复与通用润色 4 种专业技术场景，支持双栏中英对照预览与代码块精准保留，全面适配新建 Issue 表单、新建 PR（<code>/compare</code>、<code>/pull/new</code>）及评论框</li>
-                <li>新增仓库首页 AI 项目速读胶囊 (TL;DR)：在 README 顶部一键秒级提炼核心定位与技术选型考量，支持本地长效缓存与自适应折叠，统一刷新与关闭图标交互</li>
-                <li>Discussions 讨论区全面纳入双语翻译：深度适配 GitHub Discussions 主帖及全部互动楼层，支持原文、译文与双语对照三种视图无缝切换</li>
-                <li>Primer 暗黑模式深度视觉对齐：全面优化双语对照在深色模式下的对比度、引用线与分割线布局，提升夜间浏览阅读体验</li>
-                <li>底层性能与稳定性全面加固：引入 Turbo 软导航防重入保护与 DOM 脱落熔断机制，实现 Storage 批量微防抖消除多标签页闪烁，修复节点遍历冗余</li>
-                <li>Chrome、Edge、Firefox 三端同步升级至 v3.0.0 正式版，统一多端清单配置与本地化文档</li>
+                <li>全新推出「开源协作润色助手」：内置 Bug 反馈、功能建议、讨论回复与通用润色 4 种专业模板，支持中英对照预览、代码块保留并覆盖新建 Issue、新建 PR 及评论框</li>
+                <li>新增「仓库首页 AI 速读胶囊 (TL;DR)」：在 README 顶部一键提炼项目核心定位与技术选型，支持本地缓存与折叠切换</li>
+                <li>全面支持 GitHub Discussions 讨论区双语翻译，适配主帖及全部回复楼层，支持原文、译文与双语视图切换</li>
+                <li>全面适配 GitHub 深色模式视觉规范，优化双语排版、引用线与分隔对比度</li>
+                <li>优化页面跳转与多标签页设置同步时的稳定性，减少界面闪烁</li>
+                <li>Chrome、Edge、Firefox 三端同步升级至 v3.0.0 正式版</li>
               </ul>
             </li>
             <li class="changelog-item" id="v2-6-0">
@@ -1467,12 +1463,10 @@
                 <time class="changelog-date" datetime="2026-10-21">2026-10-21</time>
               </div>
               <ul class="changelog-points">
-                <li>优化 README 与 About 的批量翻译流程，合并重复文本、减少无效重试并提升整体翻译速度</li>
-                <li>修复 About 翻译与 README 翻译记录、缓存相互依赖的问题，支持 About 独立缓存与命中记录</li>
-                <li>优化混合中文、技术名词和产品标识的完成判断，避免已处理内容被误判为部分完成并重复调用接口</li>
-                <li>改进仓库缓存指纹与旧缓存迁移，页面刷新和 GitHub 动态重渲染后优先复用本地翻译结果</li>
-                <li>Chrome、Edge、Firefox 三端同步更新设置页文案、翻译记录来源和缓存状态展示</li>
-                <li>保持顶部搜索框翻译、展开效果和输入保护不变</li>
+                <li>优化 README 与仓库简介（About）批量翻译流程，合并重复文本以显著提升整体翻译速度</li>
+                <li>支持仓库简介独立缓存与命中记录，减少重复接口请求</li>
+                <li>优化混合中文与技术名词的翻译完成度判断，完善刷新和重渲染后的本地缓存复用</li>
+                <li>Chrome、Edge、Firefox 三端同步更新设置页说明与记录状态展示</li>
               </ul>
             </li>
             <li class="changelog-item" id="v2-5-9">
@@ -1481,11 +1475,10 @@
                 <time class="changelog-date" datetime="2026-10-21">2026-10-21</time>
               </div>
               <ul class="changelog-points">
-                <li>优化 DeepL 与 Google Cloud Translation 请求格式，改用官方 JSON 请求，提升接口兼容性</li>
-                <li>优化 Azure Translator 配置，支持单服务 Global 资源省略 Region，并按资源类型发送认证请求头</li>
-                <li>同步 Chrome、Edge、Firefox 三端接口实现、设置提示和版本号，保持 README、About 及顶部搜索框翻译行为不变</li>
-                <li>跟进上游近期词条与 Issues 反馈，补充仓库文件导航、更多操作菜单、Dashboard 教育入口、Actions 工作流和议题拖拽等新版文案</li>
-                <li>针对仓库页 Turbo hydration 文本变更启用字符数据监听，并新增回归校验；不改变顶部搜索框翻译、展开和输入保护</li>
+                <li>优化 DeepL 与 Google Cloud Translation 请求格式，提升官方接口兼容性</li>
+                <li>支持 Azure 单服务 Global 资源免填 Region，按资源类型自动匹配认证方式</li>
+                <li>同步社区词库，补充仓库文件导航、操作菜单、Dashboard 及 Actions 等新版页面文案</li>
+                <li>Chrome、Edge、Firefox 三端同步更新</li>
               </ul>
             </li>
             <li class="changelog-item" id="v2-5-8">
@@ -1494,10 +1487,10 @@
                 <time class="changelog-date" datetime="2026-10-20">2026-10-20</time>
               </div>
               <ul class="changelog-points">
-                <li>修复 Turbo 软导航后仓库首页因临时 analytics 元数据缺失而整页跳过翻译的问题，增加仓库元数据与 URL 结构兜底</li>
-                <li>修复新版 GitHub 仓库侧栏 About 描述选择器，设置页明确说明与 README 共用翻译开关和接口</li>
-                <li>补齐 Dashboard 预览菜单的 <code>Try the new dashboard</code> 与 <code>Switch to classic dashboard</code> 词条</li>
-                <li>保留顶部搜索框翻译、展开保护和 <code>Tokens</code> 术语，三端同步并重新生成插件包</li>
+                <li>修复页面无刷新跳转后偶发跳过仓库首页翻译的问题</li>
+                <li>修复新版 GitHub 仓库侧栏 About 简介识别，并与 README 共用翻译开关及接口配置</li>
+                <li>补充 Dashboard 经典/新版视图切换菜单词条</li>
+                <li>Chrome、Edge、Firefox 三端同步更新</li>
               </ul>
             </li>
             <li class="changelog-item" id="v2-5-7">
@@ -1506,9 +1499,9 @@
                 <time class="changelog-date" datetime="2026-10-20">2026-10-20</time>
               </div>
               <ul class="changelog-points">
-                <li>合并上游 PR #808，补充组织自定义属性、议题字段、Copilot 代码审查、编程智能体、互联网访问和运行器设置页面的路由与词条</li>
-                <li>选择性同步上游 PR #668 的审查术语、登录验证、订单与未决状态词条优化</li>
-                <li>保留顶部搜索框翻译、展开保护和 <code>Tokens</code> 术语，Chrome、Edge、Firefox 三端同步并重新生成插件包</li>
+                <li>同步社区词库，补充组织自定义属性、议题字段、Copilot 代码审查及运行器设置页面翻译</li>
+                <li>优化代码审查术语、登录验证、订单与状态提示词条翻译质量</li>
+                <li>Chrome、Edge、Firefox 三端同步更新</li>
               </ul>
             </li>
             <li class="changelog-item" id="v2-5-6">
@@ -1517,9 +1510,8 @@
                 <time class="changelog-date" datetime="2026-10-09">2026-10-09</time>
               </div>
               <ul class="changelog-points">
-                <li>合并上游 PR #801 的 Copilot 聊天输入框修复，补充完整 aria-label 词条并兼容顶部导航忽略树下的动态 textarea</li>
-                <li>保留 textarea 用户输入内容不翻译，并继续保护顶部搜索框的翻译、展开和搜索组件行为</li>
-                <li>Chrome、Edge、Firefox 三端同步版本与实现，补充 PR #801 回归校验</li>
+                <li>修复顶部导航下 Copilot 聊天输入框提示文案漏译，同时确保用户输入内容不被改动</li>
+                <li>Chrome、Edge、Firefox 三端同步更新</li>
               </ul>
             </li>
             <li class="changelog-item" id="v2-5-5">
@@ -1528,9 +1520,8 @@
                 <time class="changelog-date" datetime="2026-09-28">2026-09-28</time>
               </div>
               <ul class="changelog-points">
-                <li>精选合并上游 PR #800 的新增词条，覆盖 Copilot 应用、AI 用量、拉取请求收件箱、登录验证、通知筛选和组织账单提示</li>
-                <li>保留既有顶部搜索框翻译、输入保护和展开行为；未直接合并 PR 中删除或改写旧词条的部分</li>
-                <li>Chrome、Edge、Firefox 三端同步版本并重新生成发布压缩包</li>
+                <li>同步社区词库，覆盖 Copilot 应用、AI 用量、拉取请求收件箱、登录验证、通知筛选与组织账单提示</li>
+                <li>Chrome、Edge、Firefox 三端同步更新</li>
               </ul>
             </li>
             <li class="changelog-item" id="v2-5-4">
@@ -1539,9 +1530,9 @@
                 <time class="changelog-date" datetime="2026-09-14">2026-09-14</time>
               </div>
               <ul class="changelog-points">
-                <li>合并上游历史导航修复，浏览器前进后退和 Turbo 页面恢复后重新翻译当前内容</li>
-                <li>补充 Dashboard Copilot 搜索框 <code>aria-label</code> 翻译，并保留输入内容与顶部搜索框保护</li>
-                <li>Chrome、Edge、Firefox 三端同步版本并重新生成发布压缩包</li>
+                <li>修复浏览器前进/后退及无刷新跳转后当前页面未重新翻译的问题</li>
+                <li>补充 Dashboard 中 Copilot 搜索框提示翻译</li>
+                <li>Chrome、Edge、Firefox 三端同步更新</li>
               </ul>
             </li>
             <li class="changelog-item" id="v2-5-3">
@@ -1550,9 +1541,8 @@
                 <time class="changelog-date" datetime="2026-09-04">2026-09-04</time>
               </div>
               <ul class="changelog-points">
-                <li>同步上游 Dashboard 新手帮助、Copilot 聊天命令和推荐内容词条</li>
-                <li>保留顶部搜索框专用翻译与展开保护，补充搜索组件回归校验</li>
-                <li>Chrome、Edge、Firefox 三端同步版本并重新生成发布压缩包</li>
+                <li>同步社区 Dashboard 新手帮助、Copilot 聊天命令与推荐内容词条</li>
+                <li>Chrome、Edge、Firefox 三端同步更新</li>
               </ul>
             </li>
             <li class="changelog-item" id="v2-5-2">
@@ -1561,8 +1551,8 @@
                 <time class="changelog-date" datetime="2026-09-02">2026-09-02</time>
               </div>
               <ul class="changelog-points">
-                <li>同步上游 Copilot 用量、复刻错误和仓库安全设置相关词条</li>
-                <li>三端同步版本并重新生成发布压缩包</li>
+                <li>同步社区 Copilot 用量、复刻提示及仓库安全设置相关词条</li>
+                <li>Chrome、Edge、Firefox 三端同步更新</li>
               </ul>
             </li>
             <li class="changelog-item" id="v2-5-1">
@@ -1571,8 +1561,8 @@
                 <time class="changelog-date" datetime="2026-08-28">2026-08-28</time>
               </div>
               <ul class="changelog-points">
-                <li>修复编辑区域保护规则误跳过 <code>input/textarea</code>，确保顶部搜索框占位符翻译与展开行为不受影响</li>
-                <li>三端同步版本并重新生成发布压缩包</li>
+                <li>修复编辑区保护规则误影响输入框提示与搜索框展开的问题</li>
+                <li>Chrome、Edge、Firefox 三端同步更新</li>
               </ul>
             </li>
             <li class="changelog-item" id="v2-5-0">
@@ -1581,10 +1571,9 @@
                 <time class="changelog-date" datetime="2026-08-28">2026-08-28</time>
               </div>
               <ul class="changelog-points">
-                <li>Chrome、Edge、Firefox 三端插件版本同步至 <code>2.5.0</code></li>
-                <li>同步上游编辑区域保护、双因素认证截止日期和 PR 提交消息误翻译修复</li>
-                <li>补充通知页 <code>Filter by…</code> 词条，并新增对应回归测试</li>
-                <li>重新打包 Chrome、Edge、Firefox 三端发布压缩包</li>
+                <li>同步社区最新词库与规则，修复两步验证截止日期及部分提交信息误译</li>
+                <li>补充通知页面筛选提示词条</li>
+                <li>Chrome、Edge、Firefox 三端同步更新</li>
               </ul>
             </li>
             <li class="changelog-item" id="v2-4-9">
@@ -1593,10 +1582,9 @@
                 <time class="changelog-date" datetime="2026-08-19">2026-08-19</time>
               </div>
               <ul class="changelog-points">
-                <li>Chrome、Edge、Firefox 三端插件版本同步至 <code>2.4.9</code></li>
-                <li>修复更新提示横幅的关闭按钮点击无响应：横幅样式中的 <code>display: flex</code> 会覆盖浏览器默认的 <code>[hidden]</code> 规则，导致没有更新记录时横幅仍常驻显示，且关闭事件未绑定</li>
-                <li>移除弹窗底部的「官网 · 更新日志」按钮，官网入口保留在更新提示横幅与插件主页链接中</li>
-                <li>重新打包 Chrome、Edge、Firefox 三端发布压缩包</li>
+                <li>修复版本更新提示横幅关闭按钮无效及无新版本时横幅常驻显示的问题</li>
+                <li>精简弹窗底部按钮，保留更清晰的官网与更新日志入口</li>
+                <li>Chrome、Edge、Firefox 三端同步更新</li>
               </ul>
             </li>
             <li class="changelog-item" id="v2-4-8">
@@ -1605,15 +1593,10 @@
                 <time class="changelog-date" datetime="2026-08-17">2026-08-17</time>
               </div>
               <ul class="changelog-points">
-                <li>Chrome、Edge、Firefox 三端插件版本同步至 <code>2.4.8</code></li>
-                <li>同步上游一个月内新增的 122 条词条，覆盖拉取请求仪表板自定义版块、组织成员权限与应用访问请求、Copilot AI 额度、议题反馈弹窗等</li>
-                <li>新增组织云沙盒设置页翻译，并补上 <code>orgs/settings/sandboxes</code> 页面匹配规则</li>
-                <li>新增全局免翻区域：<code>.highlight</code> 语法高亮代码块、<code>.notranslate</code> 与 <code>[translate="no"]</code> 显式标记、<code>contenteditable</code> 可编辑区</li>
-                <li>修复文本域内用户正在输入的内容被翻译的问题，同时保留输入框占位符与按钮文案翻译</li>
-                <li>改进时间元素处理：移除 <code>on</code> 后不再残留多余空格，并避免赋值时抹掉同级节点</li>
-                <li>新增顶栏搜索框占位文案翻译，混排在文字中的 <code>&lt;kbd&gt;</code> 按键不再被拆碎</li>
-                <li>插件主页地址更正为官网，新增官网入口与版本更新提示</li>
-                <li>重新打包 Chrome、Edge、Firefox 三端发布压缩包</li>
+                <li>同步社区新增词库，覆盖拉取请求仪表板、组织成员权限、Copilot AI 额度及组织云沙盒设置页</li>
+                <li>完善代码块、显式免翻译标记与可编辑区域保护，避免误翻用户正在输入的内容</li>
+                <li>优化时间展示及含快捷键标识的顶部搜索框提示文案</li>
+                <li>更新插件官网入口与版本更新提示，Chrome、Edge、Firefox 三端同步发布</li>
               </ul>
             </li>
             <li class="changelog-item" id="v2-4-7">
@@ -1622,10 +1605,9 @@
                 <time class="changelog-date" datetime="2026-08-13">2026-08-13</time>
               </div>
               <ul class="changelog-points">
-                <li>Chrome、Edge、Firefox 三端插件版本同步至 <code>2.4.7</code></li>
-                <li>补齐 Copilot 套内/超套用量、仓库复刻与标星列表、Issues 侧栏与子议题等界面词条</li>
-                <li>补充仓库页 <code>Star</code> / <code>Unstar</code> 动态文案正则翻译</li>
-                <li>重新打包 Chrome、Edge、Firefox 三端发布压缩包</li>
+                <li>补充 Copilot 额度、仓库复刻/星标列表、Issues 侧栏与子议题等界面词条</li>
+                <li>完善仓库页面星标/取消星标等动态按钮文案翻译</li>
+                <li>Chrome、Edge、Firefox 三端同步更新</li>
               </ul>
             </li>
             <li class="changelog-item" id="v2-4-6">
@@ -1634,11 +1616,9 @@
                 <time class="changelog-date" datetime="2026-07-31">2026-07-31</time>
               </div>
               <ul class="changelog-points">
-                <li>Chrome、Edge、Firefox 三端插件版本同步至 <code>2.4.6</code></li>
-                <li>支持仓库侧栏 About 描述的 AI 内容翻译，并适配新版 README DOM 选择器</li>
-                <li>增强 OpenAI 兼容接口返回解析，避免 <code>[object Object]</code> 污染译文与缓存</li>
-                <li>改进 README 渐进翻译的补翻重试、DOM 变更守卫，以及后台消息通道瞬时失败重试</li>
-                <li>重新打包 Chrome、Edge、Firefox 三端发布压缩包</li>
+                <li>支持仓库侧栏简介（About）AI 翻译，并兼容新版 README 页面结构</li>
+                <li>提升 OpenAI 兼容接口响应解析与弱网重试稳定性</li>
+                <li>Chrome、Edge、Firefox 三端同步更新</li>
               </ul>
             </li>
             <li class="changelog-item" id="v2-4-3">
@@ -1647,9 +1627,8 @@
                 <time class="changelog-date" datetime="2026-07-22">2026-07-22</time>
               </div>
               <ul class="changelog-points">
-                <li>Chrome、Edge、Firefox 三端插件版本同步至 <code>2.4.3</code></li>
-                <li>修复 Turbo 软导航（返回 / 切页）后仓库顶栏等界面漏译，需硬刷新才完整翻译的问题</li>
-                <li>重新打包 Chrome、Edge、Firefox 三端发布压缩包</li>
+                <li>修复页面跳转后仓库顶部导航偶发漏译、需手动刷新的问题</li>
+                <li>Chrome、Edge、Firefox 三端同步更新</li>
               </ul>
             </li>
             <li class="changelog-item" id="v2-4-2">
@@ -1658,10 +1637,9 @@
                 <time class="changelog-date" datetime="2026-07-22">2026-07-22</time>
               </div>
               <ul class="changelog-points">
-                <li>Chrome、Edge、Firefox 三端插件版本同步至 <code>2.4.2</code></li>
-                <li>补齐仓库设置（常规、规则集、Actions、OIDC、Copilot 云端智能体）、确认访问、Projects、Agents、Issues 等页面词条</li>
-                <li>校正规则集升级提示、Actions 白名单横幅、OIDC 主题声明、MCP 拆句等翻译语义</li>
-                <li>重新打包 Chrome、Edge、Firefox 三端发布压缩包</li>
+                <li>补齐仓库设置（常规、规则集、Actions、OIDC、Copilot 云端智能体）、Projects 与 Agents 等页面词条</li>
+                <li>修正多处规则集、白名单横幅及提示语翻译语义</li>
+                <li>Chrome、Edge、Firefox 三端同步更新</li>
               </ul>
             </li>
             <li class="changelog-item" id="v2-4-1">
@@ -1670,10 +1648,9 @@
                 <time class="changelog-date" datetime="2026-07-16">2026-07-16</time>
               </div>
               <ul class="changelog-points">
-                <li>Chrome、Edge、Firefox 三端插件版本同步至 <code>2.4.1</code></li>
-                <li>补齐 GitHub Sponsors 仪表板个人资料上线、赞助按钮、推广、嵌入与完成状态词条</li>
-                <li>修复 Sponsors 操作按钮动态 <code>Sponsor @用户名</code> 无障碍标签翻译</li>
-                <li>重新打包 Chrome、Edge、Firefox 三端发布压缩包</li>
+                <li>补齐 GitHub Sponsors 仪表板、赞助按钮与状态提示词条</li>
+                <li>修复赞助按钮动态用户名标签漏译问题</li>
+                <li>Chrome、Edge、Firefox 三端同步更新</li>
               </ul>
             </li>
             <li class="changelog-item" id="v2-4-0">
@@ -1682,10 +1659,9 @@
                 <time class="changelog-date" datetime="2026-07-10">2026-07-10</time>
               </div>
               <ul class="changelog-points">
-                <li>Chrome、Edge、Firefox 三端插件版本同步至 <code>2.4.0</code></li>
-                <li>补充 GitHub Sponsors 仪表板、账单与 Copilot 用量页面的本地化词条</li>
-                <li>按页面功能语义修正成就、排序、设置开关、拉取请求和 Sponsors 操作文本</li>
-                <li>重新打包 Chrome、Edge、Firefox 三端发布压缩包</li>
+                <li>补充 GitHub Sponsors 仪表板、账单与 Copilot 用量页面翻译</li>
+                <li>修正成就、排序、设置开关与操作按钮等语境译文</li>
+                <li>Chrome、Edge、Firefox 三端同步更新</li>
               </ul>
             </li>
             <li class="changelog-item" id="v2-3-5">
@@ -1694,11 +1670,9 @@
                 <time class="changelog-date" datetime="2026-07-06">2026-07-06</time>
               </div>
               <ul class="changelog-points">
-                <li>Chrome、Edge、Firefox 三端插件版本同步至 <code>2.3.5</code></li>
-                <li>补充 GitHub Sponsors 账户页、注册页、身份确认和账单信息表单相关词条</li>
-                <li>新增 <code>settings/credentials</code> 凭据设置页翻译，覆盖访问令牌、OAuth 应用、GitHub Apps 和 SSH 密钥条目</li>
-                <li>补齐新版全局搜索 <code>aria-label</code>、设置导航和数量统计文本翻译</li>
-                <li>重新打包 Chrome、Edge、Firefox 三端发布压缩包</li>
+                <li>补充 GitHub Sponsors 账户及账单页、凭据管理设置页（访问令牌、OAuth 应用、SSH 密钥等）翻译</li>
+                <li>补齐新版全局搜索、设置导航及数量统计文案翻译</li>
+                <li>Chrome、Edge、Firefox 三端同步更新</li>
               </ul>
             </li>
             <li class="changelog-item" id="v2-3-4">
@@ -1707,11 +1681,9 @@
                 <time class="changelog-date" datetime="2026-06-28">2026-06-28</time>
               </div>
               <ul class="changelog-points">
-                <li>Chrome、Edge、Firefox 三端插件版本同步至 <code>2.3.4</code></li>
-                <li>修复 GitHub 新版快速搜索弹窗展开后 <code>Recent</code>、<code>Repositories</code>、<code>Suggestions</code>、<code>Jump to</code> 等内容漏译</li>
-                <li>优化左上角菜单与右上角头像菜单的 React Portal 弹窗翻译速度，减少展开后的英文闪现</li>
-                <li>补充快速搜索、搜索建议与 Copilot 入口相关词条</li>
-                <li>重新打包 Chrome、Edge、Firefox 三端发布压缩包</li>
+                <li>修复快速搜索弹窗展开后部分标题与建议列表漏译的问题</li>
+                <li>加快左上角导航菜单与右上角头像菜单弹窗的翻译速度，减少英文闪现</li>
+                <li>Chrome、Edge、Firefox 三端同步更新</li>
               </ul>
             </li>
             <li class="changelog-item" id="v2-3-3">
@@ -1720,11 +1692,9 @@
                 <time class="changelog-date" datetime="2026-06-23">2026-06-23</time>
               </div>
               <ul class="changelog-points">
-                <li>Chrome、Edge、Firefox 三端插件版本同步至 <code>2.3.3</code></li>
-                <li>手动同步上游 React 全局导航、搜索弹层与 Primer Portal 弹层兼容修复，减少新版 GitHub 顶栏漏译和交互异常</li>
-                <li>同步上游导航标签、组织被标记提示及 <code>Pricing</code>、<code>Healthcare</code>、<code>Nonprofits</code> 等词条修正</li>
-                <li>修复 Firefox 第三方 API 翻译接口授权流程，点击“测试连通性”可正常触发域名授权弹窗</li>
-                <li>重新打包 Chrome、Edge、Firefox 三端发布压缩包</li>
+                <li>优化新版全局导航、搜索及弹出层兼容性，减少顶栏漏译</li>
+                <li>修正导航标签及 <code>Pricing</code>、<code>Healthcare</code>、<code>Nonprofits</code> 等多处词条</li>
+                <li>修复 Firefox 下「测试连通性」首次域名授权弹窗流程，三端同步更新</li>
               </ul>
             </li>
             <li class="changelog-item" id="v2-3-1">
@@ -1733,10 +1703,8 @@
                 <time class="changelog-date" datetime="2026-06-14">2026-06-14</time>
               </div>
               <ul class="changelog-points">
-                <li>Chrome、Edge、Firefox 三端插件版本同步至 <code>2.3.1</code></li>
-                <li>适配 GitHub 最新 React 全局导航，等待组件 hydration 完成后再翻译</li>
-                <li>修复开启插件后点击右上角搜索按钮无法打开搜索弹层的问题</li>
-                <li>保留新版搜索按钮中文翻译，并避免破坏 GitHub 原生交互</li>
+                <li>适配 GitHub 新版全局导航，修复开启扩展后顶部搜索框偶发无法正常打开的问题</li>
+                <li>保留搜索入口中文提示并确保原生交互正常</li>
               </ul>
             </li>
             <li class="changelog-item" id="v2-3-0">
@@ -1745,10 +1713,8 @@
                 <time class="changelog-date" datetime="2026-06-05">2026-06-05</time>
               </div>
               <ul class="changelog-points">
-                <li>Chrome、Edge、Firefox 三端插件版本同步至 <code>2.3.0</code></li>
-                <li>README 完整说明内容翻译能力，明确翻译接口同时用于 README、Issue、Pull Request 和 Release 正文翻译</li>
-                <li>设置页标题与提示文案改为“内容翻译设置 / 翻译接口”，避免误解为仅支持 README 或 AI 翻译</li>
-                <li>连通性测试请求文本改为中文，三端设置脚本保持一致</li>
+                <li>明确翻译接口同时支持 README、Issue、Pull Request 与 Release 正文翻译</li>
+                <li>优化设置页标题与连通性测试提示文案，保持三端一致</li>
               </ul>
             </li>
             <li class="changelog-item" id="v2-2-5">
@@ -1757,12 +1723,8 @@
                 <time class="changelog-date" datetime="2026-06-05">2026-06-05</time>
               </div>
               <ul class="changelog-points">
-                <li>新增 Edge 插件目录，可通过 <code>edge/</code> 在 Edge 开发者模式加载</li>
-                <li>新增 Firefox 插件目录，适配 Firefox 扩展后台脚本与 Gecko 配置</li>
-                <li>更新插件图标资源与弹窗入口文件</li>
-                <li>补充后台代理请求脚本，支持扩展内可选翻译接口请求</li>
-                <li>同步 Chrome manifest 版本至 <code>2.2.5</code>，并更新版本检查脚本</li>
-                <li>更新设置页和 README 文案，明确翻译接口同时服务 README、Issue、Pull Request 和 Release 正文翻译</li>
+                <li>新增 Edge 与 Firefox 浏览器适配支持，三端同步提供完整翻译能力</li>
+                <li>统一扩展图标、弹窗入口及跨端接口请求适配</li>
               </ul>
             </li>
             <li class="changelog-item" id="v2-2-4">
@@ -1771,12 +1733,9 @@
                 <time class="changelog-date" datetime="2026-05-26">2026-05-26</time>
               </div>
               <ul class="changelog-points">
-                <li>新增 Issue / Pull Request / Release 正文翻译，可手动翻译正文与单条评论</li>
-                <li>支持原文、译文、双语三种视图切换</li>
-                <li>复用 README 翻译的分段渐进翻译、缓存复用与翻译记录能力</li>
-                <li>翻译记录新增来源标签，区分 README、Issue、Pull Request 与 Release</li>
-                <li>优化翻译按钮位置与 GitHub 绿色按钮样式</li>
-                <li>修复插件上下文失效时的错误提示与重试状态</li>
+                <li>新增 Issue / Pull Request / Release 正文与评论手动翻译，支持原文、译文、双语三种视图切换</li>
+                <li>共享分段渐进翻译、本地缓存与记录功能，支持按内容来源区分显示</li>
+                <li>优化翻译按钮布局及错误提示体验</li>
               </ul>
             </li>
             <li class="changelog-item" id="v2-2-3">
@@ -1785,10 +1744,8 @@
                 <time class="changelog-date" datetime="2026-05-26">2026-05-26</time>
               </div>
               <ul class="changelog-points">
-                <li>同步上游词条并补回 Chrome 插件本地补充词条</li>
-                <li>清理重复翻译词条，减少词库冗余</li>
-                <li>优化内容翻译设置页结构与交互文案</li>
-                <li>改进翻译记录、缓存与高级功能开关的设置体验</li>
+                <li>同步社区词库并清理重复词条，精简词库体积</li>
+                <li>优化内容翻译设置页布局与高级功能开关交互提示</li>
               </ul>
             </li>
             <li class="changelog-item" id="v2-2-2">
@@ -1797,10 +1754,8 @@
                 <time class="changelog-date" datetime="2026-05-26">2026-05-26</time>
               </div>
               <ul class="changelog-points">
-                <li>README 翻译支持多厂商翻译接口</li>
-                <li>新增 OpenAI 兼容接口配置，支持自定义 API 地址与模型</li>
-                <li>增加 DeepL、Google、Azure、Qwen-MT 等翻译服务配置入口</li>
-                <li>优化 API 权限申请与连通性配置流程</li>
+                <li>正文翻译支持多服务商接口：新增 OpenAI 兼容接口（可自定义地址与模型），内置 DeepL、Google、Azure、Qwen-MT 入口</li>
+                <li>优化接口授权与连通性设置流程</li>
               </ul>
             </li>
             <li class="changelog-item" id="v2-2-1">
@@ -1809,9 +1764,8 @@
                 <time class="changelog-date" datetime="2026-05-05">2026-05-05</time>
               </div>
               <ul class="changelog-points">
-                <li>同步 Chrome 插件上游词条</li>
-                <li>增加页面文本翻译缓存，减少重复匹配与替换开销</li>
-                <li>更新版本号并修正弹窗版本测试</li>
+                <li>同步社区最新词条</li>
+                <li>增加页面文本本地翻译缓存，减少重复匹配开销</li>
               </ul>
             </li>
             <li class="changelog-item" id="v2-2-0">
@@ -1820,10 +1774,8 @@
                 <time class="changelog-date" datetime="2026-04-07">2026-04-07</time>
               </div>
               <ul class="changelog-points">
-                <li>同步上游新增词条（约 25 条）</li>
-                <li>修正多处翻译一致性</li>
-                <li>新增 Copilot 学生帐户、模型原生搜索、新版 PR 仪表板等词条</li>
-                <li>修复 tooltip 悬浮翻译缺失</li>
+                <li>同步社区新增词条并修正多处译文一致性</li>
+                <li>补充 Copilot 学生认证、模型搜索、新版 PR 仪表板及悬浮提示翻译</li>
               </ul>
             </li>
             <li class="changelog-item" id="v2-1-2">
@@ -1832,8 +1784,7 @@
                 <time class="changelog-date" datetime="2026-04-02">2026-04-02</time>
               </div>
               <ul class="changelog-points">
-                <li>翻译 copilot/agents 试用按钮与能力链接</li>
-                <li>修复 agents 页面分段漏翻与 trial 混排</li>
+                <li>完善 Copilot 智能体页面试用按钮与相关链接翻译，修复局部混排漏译</li>
               </ul>
             </li>
             <li class="changelog-item" id="v2-0-0">
@@ -1842,9 +1793,8 @@
                 <time class="changelog-date" datetime="2026-03-11">2026-03-11</time>
               </div>
               <ul class="changelog-points">
-                <li>Chrome 扩展首个正式版本发布</li>
-                <li>收敛主机权限并改为 API 域名按需授权</li>
-                <li>完善 README 翻译体验并固定简体中文</li>
+                <li>首个正式版本发布：本地汉化 GitHub 全站常用界面并固定简体中文展示</li>
+                <li>优化隐私与授权体验，仅在用户主动使用正文翻译时按需申请所选接口域名权限</li>
               </ul>
             </li>
           </ol>
@@ -1895,7 +1845,7 @@
         <dt>界面汉化是否需要配置 API Key？是否收费？</dt>
         <dd>界面汉化完全免费，且基于本地打包的离线词库运行，不需要配置 API Key 或联网调用接口；正文翻译、润色助手与速读胶囊是否产生费用，仅取决于用户自行配置的第三方 API 服务商（如 DeepSeek、OpenAI 等）的计费规则。</dd>
         <dt>会上传或收集用户数据吗？API Key 安全吗？</dt>
-        <dd>插件严格遵循本地优先与隐私保护原则，不收集、不出售任何用户数据。开关与接口配置存放在浏览器 sync 存储，缓存、词库维护与历史记录存放在本地 local 存储；跨服务商切换自动清空旧密钥，配置备份默认不含密钥，正文翻译与润色内容仅直接发送给用户自己填写的官方 Endpoint。</dd>
+        <dd>插件严格遵循本地优先与隐私保护原则，不收集、不出售任何用户数据。开关、接口配置、缓存与历史记录均保存在浏览器本地；跨服务商切换自动清空旧密钥，配置备份默认不含密钥，正文翻译与润色内容仅直接发送给用户自己填写的官方 Endpoint。</dd>
         <dt>双语对照阅读是如何工作的？会影响代码显示吗？</dt>
         <dd>正文翻译采用精准的 DOM 结构解析与分段注入机制，译文紧贴原文段落呈现，严格保留 Markdown 标题层级、链接、图片路径以及行内/独立代码块语法高亮，绝不会破坏代码缩进或语法，并原生适配 GitHub Primer 浅色、深色及跟随系统主题模式。</dd>
         <dt>支持哪些浏览器？</dt>
