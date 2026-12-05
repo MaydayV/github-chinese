@@ -125,7 +125,7 @@
         PROGRESSIVE_GROUP_SIZE: 16,
         OPENAI_PROGRESSIVE_GROUP_SIZE: 8,
         TRANSLATION_CONCURRENCY: 3,
-        DEBOUNCE_MS: 700,
+        DEBOUNCE_MS: 300,
         RECORD_MAX_ENTRIES: 200,
         DEBUG_LOG_MAX_ENTRIES: 40,
         DEBUG_EVENT_MAX_ENTRIES: 240,
@@ -175,6 +175,8 @@
         stateByElement: new WeakMap(),
         isApplyingTranslation: false,
         domMutationGuardDepth: 0,
+        activeRoot: null,
+        firstScheduledAt: 0,
         translationCache: new Map(),
         preservedCache: new Set(),
         repoCacheMap: new Map(),
@@ -212,6 +214,7 @@
 
     let pageConfig = {};
     let scheduleReactGlobalNavRefresh = () => {};
+    let scheduleReactGlobalNavPortals = () => {};
     let refreshPageObserver = () => {};
     let refreshHydrationObserver = () => {};
     let historyRefreshTimer = null;
@@ -230,12 +233,13 @@ var GhcnMaintenance = (() => {
         return String(text || '').replace(/[\xa0\s]+/g, ' ').trim();
     }
     function scope(value) {
-        const text = String(value || '').trim();
+        const text = String(value || '').trim().toLowerCase();
         if (text === '*') return text;
         if (text.length > 300 || /[?#\\\s]/.test(text)) throw new Error('页面范围不能包含查询参数、空格或反斜杠。');
         const match = text.match(/^([^/]+)(\/[^*]*)?(\*)?$/);
         if (!match || !hosts.includes(match[1])) throw new Error('范围格式：github.com/owner/repo/*，只允许末尾通配符。');
-        return match[1] + (match[2] || '/') + (match[3] || '');
+        const path = match[2] || '/';
+        return match[1] + (match[3] ? path + '*' : (path.replace(/\/+$/, '') || '/'));
     }
     function matches(pattern, location) {
         if (pattern === '*') return true;
@@ -291,6 +295,55 @@ var GhcnMaintenance = (() => {
         }
         return best?.target;
     }
+    // Existing ambiguous data keeps the winner selected by the previous lookup ordering.
+    // Imports and new writes still reject equivalent duplicate scopes.
+    function storedData(input) {
+        if (!input || !Array.isArray(input.entries)) return validateData(input || {});
+        if (input.entries.length > 1000) throw new Error('最多 1000 条词条。');
+        const winners = new Map();
+        for (const item of input.entries) {
+            const checked = validateData({ entries: [item] }).entries[0];
+            const raw = String(item.scope || '*').trim();
+            const score = raw.endsWith('*') ? raw.length - 1 : 10000 + raw.length;
+            const key = checked.scope + '\n' + checked.source;
+            if (!winners.has(key) || winners.get(key).score < score) winners.set(key, { entry: checked, score });
+        }
+        return validateData({ entries: [...winners.values()].map(row => row.entry), excluded: input.excluded });
+    }
+    function applyUpdate(current, operation) {
+        if (!operation || typeof operation !== 'object') throw new Error('无效的词库操作。');
+        if (operation.type === 'replace') return validateData(operation.data);
+        const data = storedData(current);
+        const keyOf = row => scope(row.scope || '*') + '\n' + normalize(row.source);
+        if (operation.type === 'add') data.entries.push(operation.entry);
+        else if (operation.type === 'edit' || operation.type === 'delete') {
+            const index = data.entries.findIndex(row => keyOf(row) === keyOf(operation.previous || {}));
+            if (index < 0 || data.entries[index].target !== operation.previous.target) throw new Error('该词条已被其他操作修改或删除，请刷新列表后重试。');
+            if (operation.type === 'edit') data.entries[index] = operation.entry;
+            else data.entries.splice(index, 1);
+        } else if (operation.type === 'merge') {
+            const entries = validateData({ entries: operation.entries }).entries;
+            const merged = new Map(data.entries.map(row => [keyOf(row), row]));
+            entries.forEach(row => merged.set(keyOf(row), row));
+            data.entries = [...merged.values()];
+        } else if (operation.type === 'excluded') data.excluded = operation.excluded;
+        else if (operation.type === 'toggleExcluded') {
+            const pattern = scope(operation.scope);
+            if (operation.excluded === true) data.excluded.push(pattern);
+            else if (operation.excluded === false) data.excluded = data.excluded.filter(row => row !== pattern);
+            else throw new Error('排除状态无效。');
+        } else throw new Error('不支持的词库操作。');
+        return validateData(data);
+    }
+    function requestUpdate(operation) {
+        return new Promise((resolve, reject) => {
+            chrome.runtime.sendMessage({ type: 'ghcn-maintenance-update', operation }, response => {
+                if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
+                else if (!response?.ok) reject(new Error(response?.error || '词库保存失败，请重试。'));
+                else resolve(response.data);
+            });
+        });
+    }
     function collectable(text, pathname = '') {
         if (typeof text !== 'string' || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(text)) return false;
         const normalized = normalize(text);
@@ -341,7 +394,7 @@ var GhcnMaintenance = (() => {
         }
         return { data: validateData(input.data), settings: settings(input.settings || {}, defaults, allowSecrets) };
     }
-    return { DATA_KEY, MISS_KEY, normalize, scope, matches, validateData, lookup, collectable, settings, backup };
+    return { DATA_KEY, MISS_KEY, normalize, scope, matches, validateData, storedData, applyUpdate, requestUpdate, lookup, collectable, settings, backup };
 })();
 
     // ==========================================================================
@@ -387,7 +440,7 @@ var GhcnMaintenance = (() => {
     async function loadMaintenanceSettings() {
         try {
             const raw = await chrome.storage.local.get(GhcnMaintenance.DATA_KEY);
-            maintenanceData = GhcnMaintenance.validateData(raw[GhcnMaintenance.DATA_KEY] || {});
+            maintenanceData = GhcnMaintenance.storedData(raw[GhcnMaintenance.DATA_KEY] || {});
         }
         catch (error) {
             const isInvalidated = typeof isExtensionContextInvalidatedError === 'function'
@@ -594,8 +647,10 @@ var GhcnMaintenance = (() => {
     }
 
     function sanitizeChineseReadme(article, base) {
-        const copy = document.importNode(article, true);
-        copy.querySelectorAll('script,style,iframe,object,embed,form,input,textarea,button,link,meta,base,svg,math,template,turbo-frame,turbo-stream').forEach(node => node.remove());
+        // 先在惰性文档上下文内完成净化与 URL 改写，最后再 importNode 进活文档，
+        // 避免自定义元素构造器或相对路径资源在清理前被提前触发。
+        const copy = typeof article.cloneNode === 'function' ? article.cloneNode(true) : article;
+        copy.querySelectorAll('script,style,iframe,object,embed,form,input,textarea,button,link,meta,base,svg,math,template,turbo-frame,turbo-stream,include-fragment').forEach(node => node.remove());
         const usedIds = new Set();
         const idMap = new Map();
         const assignSafeId = (rawId) => {
@@ -704,78 +759,99 @@ var GhcnMaintenance = (() => {
         }
         copy.dataset.ghcnChineseReadme = 'true';
         copy.setAttribute('translate', 'no');
-        return copy;
+        return document.importNode(copy, true);
     }
 
     async function preferChineseReadme() {
         const root = getReadmeRootElement();
-        const currentDocUrl = getDocumentUrlWithoutHash();
-        if (chineseReadme.state && (chineseReadme.state.root !== root || chineseReadme.state.pageUrl !== currentDocUrl || !FeatureSet.prefer_chinese_readme || !FeatureSet.enable_extension)) {
+        const pageUrl = getDocumentUrlWithoutHash();
+        if (chineseReadme.state && (chineseReadme.state.root !== root || chineseReadme.state.pageUrl !== pageUrl || !FeatureSet.prefer_chinese_readme || !FeatureSet.enable_extension)) {
             restoreChineseReadme();
         }
-        if (!root || !FeatureSet.enable_extension || !FeatureSet.prefer_chinese_readme || !isReadmePage() || chineseReadme.bypass.get(root) === currentDocUrl) return false;
+        if (!root || !FeatureSet.enable_extension || !FeatureSet.prefer_chinese_readme || !isReadmePage() || chineseReadme.bypass.get(root) === pageUrl) return false;
         // 等 React 完成 hydration 再挂载；返回 true 暂缓 API，避免回退链路提前改 DOM。
         if (root.closest('react-app:not(.loaded), react-partial:not(.loaded)')) return true;
-        if (chineseReadme.state?.root === root && chineseReadme.state?.pageUrl === currentDocUrl) return true;
+        if (chineseReadme.state?.root === root && chineseReadme.state?.pageUrl === pageUrl) return true;
         const candidates = findChineseReadmeCandidates(root)
             .filter(candidate => Date.now() - (chineseReadme.failures.get(candidate) || 0) >= 300000);
         if (!candidates.length) return false;
         if (chineseReadme.pending) {
-            if (chineseReadme.pending.pageUrl === currentDocUrl && chineseReadme.pending.root === root && candidates.includes(chineseReadme.pending.url)) {
+            if (chineseReadme.pending.pageUrl === pageUrl && chineseReadme.pending.root === root) {
                 await chineseReadme.pending.promise;
-                if (!root.isConnected || currentDocUrl !== getDocumentUrlWithoutHash() || !FeatureSet.enable_extension || !FeatureSet.prefer_chinese_readme) {
+                if (!root.isConnected || pageUrl !== getDocumentUrlWithoutHash() || !FeatureSet.enable_extension || !FeatureSet.prefer_chinese_readme) {
                     return false;
                 }
-                if (chineseReadme.state?.root === root && chineseReadme.state?.pageUrl === currentDocUrl) {
+                if (chineseReadme.state?.root === root && chineseReadme.state?.pageUrl === pageUrl) {
                     return true;
                 }
                 if (root.closest('react-app:not(.loaded), react-partial:not(.loaded)')) {
                     return true;
                 }
-            } else {
-                chineseReadme.pending.controller.abort();
+                return false;
             }
+            chineseReadme.pending.controller.abort();
         }
         const remainingCandidates = candidates.filter(candidate => Date.now() - (chineseReadme.failures.get(candidate) || 0) >= 300000);
-        for (const url of remainingCandidates) {
-            const pageUrl = getDocumentUrlWithoutHash();
-            if (!root.isConnected || pageUrl !== currentDocUrl || !FeatureSet.enable_extension || !FeatureSet.prefer_chinese_readme) return false;
-            const controller = new AbortController();
-            const task = { url, pageUrl, root, controller, promise: null };
-            task.promise = (async () => {
+        if (!remainingCandidates.length) return false;
+
+        const controller = new AbortController();
+        const task = { pageUrl, root, controller, promise: null };
+        task.promise = (async () => {
+            for (const url of remainingCandidates) {
+                if (!root.isConnected || pageUrl !== getDocumentUrlWithoutHash() || !FeatureSet.enable_extension || !FeatureSet.prefer_chinese_readme) {
+                    return false;
+                }
                 let timedOut = false;
                 try {
                     let cachedEntry = chineseReadme.cache.get(url);
                     if (typeof cachedEntry === 'string') {
                         cachedEntry = { html: cachedEntry, baseUrl: url };
                     }
-                    let fetchedEntry = null;
-                    if (!cachedEntry) {
+                    let article = null;
+                    let baseUrl = url;
+                    if (cachedEntry && typeof cachedEntry.html === 'string') {
+                        const parsed = new DOMParser().parseFromString(cachedEntry.html, 'text/html');
+                        article = parsed.querySelector('article.markdown-body, [data-testid="readme"] .markdown-body') || parsed.body.firstElementChild;
+                        baseUrl = cachedEntry.baseUrl || url;
+                    } else {
                         const timeout = window.setTimeout(() => { timedOut = true; controller.abort(); }, 12000);
                         try {
                             const response = await fetch(url, { credentials: 'same-origin', signal: controller.signal });
-                            if (!response.ok || new URL(response.url || url).origin !== window.location.origin) return { ok: false, failed: true, aborted: false };
+                            if (!response.ok || new URL(response.url || url).origin !== window.location.origin) {
+                                markCandidateFailure(url);
+                                continue;
+                            }
                             const html = await response.text();
-                            if (html.length > 2000000) return { ok: false, failed: true, aborted: false };
-                            fetchedEntry = { html, baseUrl: response.url || url };
+                            if (html.length > 2000000) {
+                                markCandidateFailure(url);
+                                continue;
+                            }
+                            const resolvedUrl = response.url || url;
+                            const parsed = new DOMParser().parseFromString(html, 'text/html');
+                            article = parsed.querySelector('article.markdown-body, [data-testid="readme"] .markdown-body');
+                            baseUrl = resolvedUrl;
+                            if (article && /[\u4e00-\u9fff]/.test(article.textContent)) {
+                                if (chineseReadme.cache.size >= 10) chineseReadme.cache.delete(chineseReadme.cache.keys().next().value);
+                                chineseReadme.cache.set(url, {
+                                    html: typeof article.outerHTML === 'string' ? article.outerHTML : html,
+                                    baseUrl: resolvedUrl,
+                                });
+                            }
                         } finally { window.clearTimeout(timeout); }
                     }
-                    const entry = cachedEntry || fetchedEntry;
                     if (!root.isConnected || pageUrl !== getDocumentUrlWithoutHash() || !FeatureSet.enable_extension || !FeatureSet.prefer_chinese_readme) {
-                        return { ok: false, failed: false, aborted: true };
+                        return false;
                     }
-                    const parsed = new DOMParser().parseFromString(entry.html, 'text/html');
-                    const article = parsed.querySelector('article.markdown-body, [data-testid="readme"] .markdown-body');
-                    if (!article || !/[\u4e00-\u9fff]/.test(article.textContent)) return { ok: false, failed: true, aborted: false };
-                    if (fetchedEntry) {
-                        if (chineseReadme.cache.size >= 10) chineseReadme.cache.delete(chineseReadme.cache.keys().next().value);
-                        chineseReadme.cache.set(url, fetchedEntry);
+                    if (!article || !/[\u4e00-\u9fff]/.test(article.textContent)) {
+                        markCandidateFailure(url);
+                        continue;
                     }
-                    const copy = sanitizeChineseReadme(article, entry.baseUrl || url);
+                    const copy = sanitizeChineseReadme(article, baseUrl);
                     if (!root.isConnected || pageUrl !== getDocumentUrlWithoutHash() || !FeatureSet.enable_extension || !FeatureSet.prefer_chinese_readme) {
-                        return { ok: false, failed: false, aborted: true };
+                        return false;
                     }
-                    if (root.closest('react-app:not(.loaded), react-partial:not(.loaded)')) return { ok: true, failed: false, aborted: false };
+                    if (root.closest('react-app:not(.loaded), react-partial:not(.loaded)')) return true;
+                    if (chineseReadme.state?.root === root && chineseReadme.state?.pageUrl === pageUrl) return true;
                     if (typeof getReadmeElementState === 'function' && typeof restoreReadmeTranslation === 'function') {
                         const apiState = getReadmeElementState(root);
                         if (apiState?.translatedHash || (apiState?.originalHtml && root.innerHTML !== apiState.originalHtml)) {
@@ -804,28 +880,25 @@ var GhcnMaintenance = (() => {
                         root.before(controls, copy); root.hidden = true;
                         chineseReadme.state = { root, hidden, copy, controls, pageUrl };
                     });
-                    return { ok: true, failed: false, aborted: false };
+                    return true;
                 } catch (error) {
-                    if (controller.signal.aborted && !timedOut) return { ok: false, failed: false, aborted: true };
+                    if (controller.signal.aborted && !timedOut) return false;
                     console.info('[中文 README] 获取失败，回退原有流程：', error.message);
-                    return { ok: false, failed: true, aborted: false };
+                    markCandidateFailure(url);
                 }
-            })();
-            chineseReadme.pending = task;
-            try {
-                const result = await task.promise;
-                if (result.failed) {
-                    if (chineseReadme.failures.size >= 20) chineseReadme.failures.clear();
-                    chineseReadme.failures.set(url, Date.now());
-                    continue;
-                }
-                if (result.aborted) return false;
-                if (result.ok) return true;
-            } finally {
-                if (chineseReadme.pending === task) chineseReadme.pending = null;
             }
+            return false;
+        })();
+        function markCandidateFailure(failedUrl) {
+            if (chineseReadme.failures.size >= 20) chineseReadme.failures.clear();
+            chineseReadme.failures.set(failedUrl, Date.now());
         }
-        return false;
+        chineseReadme.pending = task;
+        try {
+            return await task.promise;
+        } finally {
+            if (chineseReadme.pending === task) chineseReadme.pending = null;
+        }
     }
 
     // ==========================================================================
@@ -897,6 +970,11 @@ var GhcnMaintenance = (() => {
 
         if (Array.isArray(value)) {
             return value
+                .filter((item) => {
+                    if (!item || typeof item !== 'object') return true;
+                    const partType = String(item.type || '').toLowerCase();
+                    return partType !== 'thinking' && partType !== 'reasoning' && partType !== 'reasoning_content';
+                })
                 .map(item => normalizeTranslationText(item, depth + 1))
                 .filter(Boolean)
                 .join('');
@@ -1138,11 +1216,21 @@ var GhcnMaintenance = (() => {
     }
 
     function trimEntriesToByteBudget(entries, maxBytes) {
-        const result = Array.isArray(entries) ? [...entries] : [];
-        while (result.length > 1 && estimateJsonUtf8Bytes(result) > maxBytes) {
-            result.pop();
+        const list = Array.isArray(entries) ? [...entries] : [];
+        if (list.length <= 1 || estimateJsonUtf8Bytes(list) <= maxBytes) {
+            return list;
         }
-        return result;
+        const entrySizes = list.map((item) => estimateJsonUtf8Bytes(item) + 1);
+        let totalBytes = 2 + entrySizes.reduce((sum, size) => sum + size, 0);
+        while (list.length > 1 && totalBytes > maxBytes) {
+            list.pop();
+            totalBytes -= entrySizes.pop() || 0;
+        }
+        // 精确校验最终外层封装字节，处理转义字符或边界差异
+        while (list.length > 1 && estimateJsonUtf8Bytes(list) > maxBytes) {
+            list.pop();
+        }
+        return list;
     }
 
     function isQuotaExceededError(error) {
@@ -1152,17 +1240,23 @@ var GhcnMaintenance = (() => {
 
     async function setLocalValueWithQuotaRetry(key, entries, trimFn) {
         let candidate = entries;
-        try {
-            await setLocalValue(key, candidate);
-            return candidate;
-        } catch (error) {
-            if (!isQuotaExceededError(error) || !Array.isArray(candidate) || candidate.length <= 1) {
-                throw error;
+        for (let attempt = 0; attempt < 8; attempt += 1) {
+            try {
+                await setLocalValue(key, candidate);
+                return candidate;
+            } catch (error) {
+                if (!isQuotaExceededError(error) || !Array.isArray(candidate) || candidate.length <= 1) {
+                    throw error;
+                }
+                const nextCandidate = trimFn(candidate);
+                if (!Array.isArray(nextCandidate) || nextCandidate.length >= candidate.length) {
+                    throw error;
+                }
+                candidate = nextCandidate;
             }
-            candidate = trimFn(candidate);
-            await setLocalValue(key, candidate);
-            return candidate;
         }
+        await setLocalValue(key, candidate);
+        return candidate;
     }
 
     async function ensureRepoCacheLoaded() {
@@ -1547,7 +1641,9 @@ var GhcnMaintenance = (() => {
     chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         if (message?.type === 'ghcn-current-page') {
             const scope = window.location.hostname + window.location.pathname;
-            sendResponse({ scope, excluded: isPageExcluded(), inheritedExclusion: maintenanceData.excluded.some(rule => rule !== scope && GhcnMaintenance.matches(rule, window.location)) });
+            let canonicalScope = scope;
+            try { canonicalScope = GhcnMaintenance.scope(scope); } catch { /* 弹窗会显示无效范围提示。 */ }
+            sendResponse({ scope, excluded: isPageExcluded(), inheritedExclusion: maintenanceData.excluded.some(rule => rule !== canonicalScope && GhcnMaintenance.matches(rule, window.location)) });
             return false;
         }
         if (message?.type === 'refresh-page') {
@@ -1556,8 +1652,10 @@ var GhcnMaintenance = (() => {
     });
 
     async function loadFeatureSet() {
-        await loadMaintenanceSettings();
-        const result = await chrome.storage.sync.get(STORAGE_DEFAULTS);
+        const [, result] = await Promise.all([
+            loadMaintenanceSettings(),
+            chrome.storage.sync.get(STORAGE_DEFAULTS),
+        ]);
         Object.assign(FeatureSet, result);
     }
 
@@ -1593,6 +1691,7 @@ var GhcnMaintenance = (() => {
      * 输给随后的 React reconcile。因此在 turbo:load 后做短延迟全量扫描。
      */
     let turboPageTimers = [];
+    let lastTurboImmediateAt = 0;
     function translateTurboSettledDom() {
         if (!FeatureSet.enable_extension || !pageConfig.currentPageType || !document.body) return;
         traverseNode(document.body);
@@ -1603,9 +1702,13 @@ var GhcnMaintenance = (() => {
     function scheduleTurboPageTranslation() {
         turboPageTimers.forEach(id => window.clearTimeout(id));
         turboPageTimers = [];
-        translateTurboSettledDom();
-        scheduleReactGlobalNavRefresh();
-        [80, 250, 800, 1800].forEach(delay => {
+        const now = Date.now();
+        if (now - lastTurboImmediateAt >= 50) {
+            lastTurboImmediateAt = now;
+            translateTurboSettledDom();
+            scheduleReactGlobalNavRefresh();
+        }
+        [80, 300, 900].forEach(delay => {
             turboPageTimers.push(window.setTimeout(translateTurboSettledDom, delay));
         });
     }
@@ -1707,7 +1810,7 @@ var GhcnMaintenance = (() => {
                 return;
             }
             if (areaName === 'local' && changes[GhcnMaintenance.DATA_KEY]) {
-                try { maintenanceData = GhcnMaintenance.validateData(changes[GhcnMaintenance.DATA_KEY].newValue || {}); }
+                try { maintenanceData = GhcnMaintenance.storedData(changes[GhcnMaintenance.DATA_KEY].newValue || {}); }
                 catch { return; }
                 pageConfig.textCache?.clear();
                 customWrites = new WeakMap();
@@ -1754,8 +1857,11 @@ var GhcnMaintenance = (() => {
             pageConfig = {};
             return;
         }
-        if (force || newType !== pageConfig.currentPageType) {
+        const typeChanged = newType !== pageConfig.currentPageType;
+        if (typeChanged || !pageConfig.staticDict) {
             pageConfig = buildPageConfig(newType);
+        }
+        if (force || typeChanged) {
             scheduleReadmeTranslation(`${currentPageChangeTrigger}:pageTypeChanged`);
             scheduleIssuePrTranslationControls(`${currentPageChangeTrigger}:pageTypeChanged`);
             scheduleCollaborationHelperControls(`${currentPageChangeTrigger}:pageTypeChanged`);
@@ -1914,6 +2020,12 @@ var GhcnMaintenance = (() => {
                 }
                 updatePageConfig('DOM变化', true);
                 refreshPageObserver();
+                if (typeof scheduleTurboPageTranslation === 'function') {
+                    scheduleTurboPageTranslation();
+                } else {
+                    if (typeof transTitle === 'function') transTitle();
+                    if (typeof transBySelector === 'function') transBySelector();
+                }
             }
         }
 
@@ -1956,7 +2068,11 @@ var GhcnMaintenance = (() => {
                 && (attributeName === 'placeholder' || attributeName === 'aria-label');
         };
 
+        const hasPortalRootNode = (node) => node?.nodeType === Node.ELEMENT_NODE
+            && (node.id === '__primerPortalRoot__' || Boolean(node.querySelector?.('#__primerPortalRoot__')));
+
         const processMutations = mutations => {
+            let portalRootAdded = false;
             // 平铺突变记录并过滤需要处理的节点（链式操作）
             // 使用 mutations.flatMap 进行筛选突变:
             //   1. 针对`节点增加`突变，后期迭代翻译的对象调整为`addedNodes`中记录的新增节点，而不是`target`，此举大幅减少重复迭代翻译
@@ -1965,7 +2081,11 @@ var GhcnMaintenance = (() => {
             mutations.flatMap(({ target, addedNodes, type, attributeName }) => {
                 // 处理子节点添加的情况
                 if (type === 'childList' && addedNodes.length > 0) {
-                    return [...addedNodes].map(node => ({ node, type, attributeName })); // 将新增节点转换为数组
+                    const added = [...addedNodes];
+                    if (!portalRootAdded && added.some(hasPortalRootNode)) {
+                        portalRootAdded = true;
+                    }
+                    return added.map(node => ({ node, type, attributeName })); // 将新增节点转换为数组
                 }
                 // 处理属性和文本内容变更的情况
                 return (type === 'attributes'
@@ -1986,6 +2106,9 @@ var GhcnMaintenance = (() => {
                 // 递归遍历节点树进行处理；属性变化仅更新目标元素自身属性，避免误扫整棵子树
                 traverseNode(node, type === 'attributes')
             );
+            if (portalRootAdded && typeof scheduleReactGlobalNavPortals === 'function') {
+                scheduleReactGlobalNavPortals();
+            }
         }
 
         // 监听 document.body 下 DOM 变化，用于处理节点变化
@@ -1993,8 +2116,16 @@ var GhcnMaintenance = (() => {
             if (!FeatureSet.enable_extension) return;
             handleUrlChange();
             if (!FeatureSet.enable_extension) return;
+            let effectiveMutations = mutations;
+            if (readmeRuntime.isApplyingTranslation) {
+                const activeReadmeRoot = readmeRuntime.activeRoot
+                    || (typeof getReadmeRootElement === 'function' ? getReadmeRootElement() : null);
+                if (!activeReadmeRoot) return;
+                effectiveMutations = mutations.filter(({ target }) => target !== activeReadmeRoot && !activeReadmeRoot.contains?.(target));
+                if (!effectiveMutations.length) return;
+            }
+            if (pageConfig.currentPageType) processMutations(effectiveMutations);
             if (readmeRuntime.isApplyingTranslation) return;
-            if (pageConfig.currentPageType) processMutations(mutations);
             if (FeatureSet.enable_readme_translation) {
                 scheduleReadmeTranslation('mutation');
             } else if (FeatureSet.prefer_chinese_readme && typeof isReadmePage === 'function' && isReadmePage()) {
@@ -2051,8 +2182,10 @@ var GhcnMaintenance = (() => {
     function watchReactHydration() {
         const handledLoadedRoots = new WeakSet();
         const handleLoadedReactRoot = element => {
+            const tag = element?.tagName;
             if (
-                !FeatureSet.enable_extension
+                (tag !== 'REACT-APP' && tag !== 'REACT-PARTIAL')
+                || !FeatureSet.enable_extension
                 || !pageConfig.currentPageType
                 || !element.matches?.('react-app.loaded, react-partial.loaded')
                 || handledLoadedRoots.has(element)
@@ -2141,21 +2274,21 @@ var GhcnMaintenance = (() => {
                     transElement(node.dataset, 'confirm'); // 翻译 浏览器 提示对话框 ok
                     transElement(node.dataset, 'confirmText'); // 翻译 浏览器 提示对话框 ok
                     transElement(node.dataset, 'confirmCancelText'); // 取消按钮 提醒
-                    transElement(node, 'cancelConfirmText'); // 取消按钮 提醒
+                    transElement(node.dataset, 'cancelConfirmText'); // 取消按钮 提醒
                     transElement(node.dataset, 'disableWith'); // 按钮等待提示
-                    if (/tooltipped/.test(node.className)) transElement(node, 'ariaLabel');
+                    if (node.classList?.contains('tooltipped')) transElement(node, 'ariaLabel');
                     break;
 
                 case 'A':
                 case 'SPAN':
                     transElement(node, 'title'); // title 属性
                     transElement(node.dataset, 'visibleText'); // 翻译 浏览器 提示对话框 ok
-                    if (/tooltipped/.test(node.className)) transElement(node, 'ariaLabel');
+                    if (node.classList?.contains('tooltipped')) transElement(node, 'ariaLabel');
                     break;
 
                 default:
                     // 仅当 元素存在'tooltipped'样式 aria-label 才起效果
-                    if (/tooltipped/.test(node.className)) transElement(node, 'ariaLabel'); // 带提示的元素，类似 tooltip 效果的
+                    if (node.classList?.contains('tooltipped')) transElement(node, 'ariaLabel'); // 带提示的元素，类似 tooltip 效果的
                     break;
             }
         }
@@ -2227,60 +2360,17 @@ var GhcnMaintenance = (() => {
         if (!element) return false;
 
         const quickSearchSelector = '#search-suggestions-dialog, [aria-label="Quick search"], [aria-label="Search suggestions"]';
-        const portalRoot = element.closest?.('#__primerPortalRoot__');
         if (element.closest?.(quickSearchSelector)) {
             return true;
         }
-        if (!portalRoot) {
-            if (element.id === '__primerPortalRoot__' || element.contains?.(document.querySelector?.('#search-suggestions-dialog'))) {
-                return Boolean(element.querySelector?.(quickSearchSelector));
-            }
-            return false;
+        const portalRoot = element.closest?.('#__primerPortalRoot__');
+        if (portalRoot) {
+            return true;
         }
-
-        const portal = element.closest?.('[data-component="Portal"]')
-            || element.querySelector?.('[data-component="Portal"]')
-            || portalRoot;
-        if (portal.matches?.(quickSearchSelector)
-            || portal.querySelector?.(quickSearchSelector)) return true;
-
-        const referenceAttributes = ['aria-labelledby', 'aria-describedby', 'aria-controls', 'aria-owns'];
-        const referenceElements = [
-            portal,
-            ...portal.querySelectorAll?.(
-                referenceAttributes.map(attribute => `[${attribute}]`).join(', ')
-            ) || [],
-        ];
-
-        for (const referenceElement of referenceElements) {
-            for (const attribute of referenceAttributes) {
-                const ids = referenceElement.getAttribute?.(attribute)?.split(/\s+/) || [];
-                if (ids.some(id => document.getElementById(id)?.closest?.('header.GlobalNav'))) {
-                    return true;
-                }
-            }
+        if (element.id === '__primerPortalRoot__') {
+            return Boolean(element.firstElementChild || element.querySelector?.('*'));
         }
-
-        const portalIds = new Set([
-            portal.id,
-            ...Array.from(portal.querySelectorAll?.('[id]') || [], item => item.id),
-        ].filter(Boolean));
-        if (portalIds.size) {
-            const headerReferences = document.querySelectorAll(
-                'header.GlobalNav [aria-describedby], header.GlobalNav [aria-controls], header.GlobalNav [aria-owns]'
-            );
-            for (const headerReference of headerReferences) {
-                for (const attribute of ['aria-describedby', 'aria-controls', 'aria-owns']) {
-                    const ids = headerReference.getAttribute(attribute)?.split(/\s+/) || [];
-                    if (ids.some(id => portalIds.has(id))) return true;
-                }
-            }
-        }
-
-        const hasControlledSurface = portal.matches?.('[role="menu"], [role="dialog"], [role="tooltip"]')
-            || portal.querySelector?.('[role="menu"], [role="dialog"], [role="tooltip"]');
-        return !!hasControlledSurface
-            && !!document.activeElement?.closest?.('header.GlobalNav, qbsearch-input');
+        return false;
     }
 
     function setupReactGlobalNavTranslation() {
@@ -2290,14 +2380,25 @@ var GhcnMaintenance = (() => {
         const dataContentLabelSelector = 'header.GlobalNav [data-component="text"][data-content]';
         const portalSurfaceSelector = [
             '#__primerPortalRoot__ [role="menu"]',
+            '#__primerPortalRoot__ [role="listbox"]',
             '#__primerPortalRoot__ [role="dialog"]',
+            '#__primerPortalRoot__ dialog',
             '#__primerPortalRoot__ [role="tooltip"]',
+            '#__primerPortalRoot__ [data-component="Portal"]',
+            '#__primerPortalRoot__ > *',
             '#search-suggestions-dialog',
             '[aria-label="Quick search"]',
             '[aria-label="Search suggestions"]',
         ].join(', ');
         const searchSurfaceSelector = 'qbsearch-input';
         const searchModuleSelector = 'header.GlobalNav [class*="Search-module__"]';
+        const quickSearchSurfaceSelector = [
+            '#search-suggestions-dialog',
+            '[aria-label="Quick search"]',
+            '[aria-label="Search suggestions"]',
+            searchSurfaceSelector,
+            '[data-testid="quick-search-input-overlay"]',
+        ].join(', ');
         const unsafeTextSelector = [
             'textarea',
             '[contenteditable=""]',
@@ -2312,11 +2413,17 @@ var GhcnMaintenance = (() => {
             'img',
             'canvas',
             'video',
+            '#qb-input-query',
+            '.QueryBuilder-StyledInputContainer',
+            '.styled-input-content',
+            '[data-testid="quick-search-input-overlay"]',
+            'span.ActionListItem-descriptionWrap',
+            'a[data-hovercard-type="user"]',
+            'a.user-mention',
         ].join(', ');
-        const searchSelector = `${searchModuleSelector}, ${searchSurfaceSelector}, #__primerPortalRoot__ [role="dialog"]`;
         const translatableAttributeNames = ['title', 'aria-label', 'data-visible-text', 'placeholder'];
-        const reactGlobalNavIdleMs = 700;
-        const reactGlobalNavRetryMs = 400;
+        const reactGlobalNavIdleMs = 250;
+        const reactGlobalNavRetryMs = 250;
         const maxHeaderRetryCount = 4;
         let timer = null;
         let headerObserver = null;
@@ -2333,8 +2440,8 @@ var GhcnMaintenance = (() => {
 
         function isReactGlobalNavSearchActive() {
             const active = document.activeElement;
-            return !!active?.closest?.(searchSelector)
-                || !!document.querySelector('#__primerPortalRoot__ [role="dialog"]');
+            return !!active?.closest?.(`${searchModuleSelector}, ${quickSearchSurfaceSelector}`)
+                || !!document.querySelector('#search-suggestions-dialog, #__primerPortalRoot__ [aria-label="Quick search"], #__primerPortalRoot__ [aria-label="Search suggestions"]');
         }
 
         function isReactGlobalNavSurfaceIdle(surfaceType = 'header') {
@@ -2369,6 +2476,17 @@ var GhcnMaintenance = (() => {
         }
 
         function findStaticGlobalNavLabel(source) {
+            const locale = I18N[CONFIG.LANG];
+            const pageDict = typeof pageConfig !== 'undefined' ? pageConfig?.staticDict : null;
+            if (pageDict && Object.hasOwn(pageDict, source)) {
+                const val = pageDict[source];
+                if (typeof val === 'string' && val && val !== source) return val;
+            }
+            const publicDict = locale?.public?.static;
+            if (publicDict && Object.hasOwn(publicDict, source)) {
+                const val = publicDict[source];
+                if (typeof val === 'string' && val && val !== source) return val;
+            }
             return getGlobalNavStaticIndex().get(source) || null;
         }
 
@@ -2627,14 +2745,17 @@ var GhcnMaintenance = (() => {
         }
 
         function isReactGlobalNavSearchPortal(surface) {
-            return surface.matches?.('[role="dialog"]')
-                || !!surface.querySelector?.('#search-suggestions-dialog, qbsearch-input, [role="dialog"]');
+            return surface.matches?.(quickSearchSurfaceSelector)
+                || !!surface.querySelector?.(`${quickSearchSurfaceSelector}, #qb-input-query`);
         }
 
         function translateReactGlobalNavPortals() {
-            const surfaces = Array.from(document.querySelectorAll(portalSurfaceSelector))
+            const rawSurfaces = Array.from(document.querySelectorAll(portalSurfaceSelector))
                 .filter(isReactGlobalNavPortalNode);
-            if (!surfaces.length) return true;
+            if (!rawSurfaces.length) return true;
+
+            const surfaces = rawSurfaces.filter(surface =>
+                !rawSurfaces.some(other => other !== surface && other.contains?.(surface)));
 
             let searchPortalPending = false;
             isApplyingNavTranslation = true;
@@ -2704,14 +2825,18 @@ var GhcnMaintenance = (() => {
             });
         }
 
+        let navSeriesTimers = [];
         function scheduleReactGlobalNavSeries() {
             headerRetryCount = 0;
-            [800, 1600, 3000].forEach(delay => {
-                window.setTimeout(() => translateReactGlobalNavLabels({ requireSettledHeader: true }), delay);
+            navSeriesTimers.forEach(id => window.clearTimeout(id));
+            navSeriesTimers = [];
+            [150, 500, 1200].forEach(delay => {
+                navSeriesTimers.push(window.setTimeout(() => translateReactGlobalNavLabels({ requireSettledHeader: true }), delay));
             });
         }
 
         scheduleReactGlobalNavRefresh = scheduleReactGlobalNavSeries;
+        scheduleReactGlobalNavPortals = translateReactGlobalNavPortalsSoon;
 
         function recordReactGlobalNavMutation(surface) {
             if (surface?.id === '__primerPortalRoot__' || surface?.closest?.('#__primerPortalRoot__')) {
@@ -2764,11 +2889,13 @@ var GhcnMaintenance = (() => {
         }
 
         window.addEventListener('turbo:load', scheduleReactGlobalNavSeries);
-        window.addEventListener('urlchange', scheduleReactGlobalNavSeries);
         ['click', 'focusin', 'focusout', 'pointerover'].forEach(eventName => {
             document.addEventListener(eventName, event => {
-                if (eventName === 'pointerover'
-                    && !event.target?.closest?.('header.GlobalNav, #__primerPortalRoot__')) {
+                if (!FeatureSet.enable_extension) return;
+                const navSurfaceSelector = eventName === 'pointerover'
+                    ? 'header.GlobalNav, header.AppHeader, #__primerPortalRoot__'
+                    : 'header, button, [role="button"], [aria-haspopup], [aria-expanded], [aria-controls], #__primerPortalRoot__, textarea';
+                if (!event.target?.closest?.(navSurfaceSelector)) {
                     return;
                 }
                 headerRetryCount = 0;
@@ -2958,9 +3085,10 @@ var GhcnMaintenance = (() => {
         if (!text) return false; // 当 text 为空时，退出函数
         if (maintenanceData.entries.length && hasCustomWrite(el, field, text)) return false;
 
-        const translatedText = transText(text); // 翻译后的文本
+        const meta = { isCustom: false };
+        const translatedText = transText(text, meta); // 翻译后的文本
         if (translatedText) {
-            if (GhcnMaintenance.lookup(maintenanceData.entries, text.trim().replace(/[\xa0\s]+/g, ' '), window.location)) rememberCustomWrite(el, field, translatedText);
+            if (meta.isCustom) rememberCustomWrite(el, field, translatedText);
             el[field] = translatedText; // 替换翻译后的内容
         } else {
             const element = el.nodeType === Node.TEXT_NODE ? el.parentElement : el;
@@ -2974,15 +3102,22 @@ var GhcnMaintenance = (() => {
      * @param {string} text - 需要翻译的文本内容。
      * @returns {string|boolean} 翻译后的文本内容，如果没有找到对应的翻译，那么返回 false。
      */
-    function transText(text) {
+    function transText(text, meta = null) {
         const trimmedText = text.trim(); // 去除首尾空格
         if (!trimmedText) return false;
         const cleanedText = trimmedText.replace(/\xa0|[\s]+/g, ' '); // 去除多余空白字符（包括 &nbsp; 空格 换行符）
 
-        if (typeof GhcnMaintenance !== 'undefined' && typeof maintenanceData !== 'undefined') {
+        let hasCustomEntries = false;
+        if (typeof GhcnMaintenance !== 'undefined' && typeof maintenanceData !== 'undefined' && maintenanceData.entries?.length) {
+            hasCustomEntries = true;
             const customTranslation = GhcnMaintenance.lookup(maintenanceData.entries, cleanedText, window.location);
-            if (customTranslation && customTranslation !== cleanedText) {
-                return text.replace(trimmedText, () => customTranslation);
+            if (customTranslation) {
+                if (customTranslation !== cleanedText) {
+                    if (meta) meta.isCustom = true;
+                    return text.replace(trimmedText, () => customTranslation);
+                }
+                // 自定义译文与原文一致，显式保留原文，不再回退内置词库
+                return false;
             }
         }
 
@@ -2994,7 +3129,7 @@ var GhcnMaintenance = (() => {
         if (shouldSkip(text)) return false;
 
         // 尝试获取翻译结果
-        const translatedText = fetchTranslatedText(cleanedText);
+        const translatedText = fetchTranslatedText(cleanedText, hasCustomEntries);
 
         // 如果找到翻译并且不与清理后的文本相同，则返回替换后的结果
         if (translatedText && translatedText !== cleanedText) {
@@ -3009,9 +3144,11 @@ var GhcnMaintenance = (() => {
      * @param {string} text - 需要翻译的文本内容。
      * @returns {string|boolean} 翻译后的文本内容，如果没有找到对应的翻译，那么返回 false。
      */
-    function fetchTranslatedText(text) {
-        const custom = GhcnMaintenance.lookup(maintenanceData.entries, text, window.location);
-        if (custom) return custom;
+    function fetchTranslatedText(text, customAlreadyChecked = false) {
+        if (!customAlreadyChecked && typeof GhcnMaintenance !== 'undefined' && typeof maintenanceData !== 'undefined' && maintenanceData.entries?.length) {
+            const custom = GhcnMaintenance.lookup(maintenanceData.entries, text, window.location);
+            if (custom) return custom;
+        }
         const cachedText = pageConfig.textCache.get(text);
         if (cachedText !== undefined) return cachedText;
 
@@ -3463,8 +3600,7 @@ var GhcnMaintenance = (() => {
 
     function parseOpenAiArray(rawText, expectedLength) {
         let text = normalizeTranslationText(rawText);
-        text = stripOpenAiReasoningBlocks(text);
-        text = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+        text = stripOpenAiReasoningBlocks(text).trim();
 
         if (!text || isObjectObjectArtifact(text)) {
             throw createRecoverableTranslationError('OpenAI 兼容接口返回内容无效。');
@@ -3474,16 +3610,32 @@ var GhcnMaintenance = (() => {
         try {
             parsed = JSON.parse(text);
         } catch {
-            const start = text.indexOf('[');
-            const end = text.lastIndexOf(']');
-            if (start !== -1 && end !== -1 && end > start) {
+            const fencedMatch = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+            const fencedBody = fencedMatch ? fencedMatch[1].trim() : '';
+            if (fencedBody) {
                 try {
-                    parsed = JSON.parse(text.slice(start, end + 1));
+                    parsed = JSON.parse(fencedBody);
                 } catch {
-                    throw createRecoverableTranslationError('OpenAI 兼容接口返回内容不是合法 JSON 数组。');
+                    parsed = undefined;
                 }
-            } else {
-                throw createRecoverableTranslationError('OpenAI 兼容接口返回内容不是合法 JSON 数组。');
+            }
+            if (parsed === undefined) {
+                const unfenced = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+                try {
+                    parsed = JSON.parse(unfenced);
+                } catch {
+                    const start = unfenced.indexOf('[');
+                    const end = unfenced.lastIndexOf(']');
+                    if (start !== -1 && end !== -1 && end > start) {
+                        try {
+                            parsed = JSON.parse(unfenced.slice(start, end + 1));
+                        } catch {
+                            throw createRecoverableTranslationError('OpenAI 兼容接口返回内容不是合法 JSON 数组。');
+                        }
+                    } else {
+                        throw createRecoverableTranslationError('OpenAI 兼容接口返回内容不是合法 JSON 数组。');
+                    }
+                }
             }
         }
 
@@ -3515,7 +3667,10 @@ var GhcnMaintenance = (() => {
     }
 
     function stripOpenAiReasoningBlocks(text) {
-        return String(text || '').replace(/^(?:\s*<think>[\s\S]*?<\/think>)+/i, '').trim();
+        return String(text || '')
+            .replace(/<think>[\s\S]*?<\/think>/gi, '')
+            .replace(/<(?:thought|reasoning)>[\s\S]*?<\/(?:thought|reasoning)>/gi, '')
+            .trim();
     }
 
     function sendProxyMessageOnce(request) {
@@ -3566,11 +3721,18 @@ var GhcnMaintenance = (() => {
             throw new Error('翻译请求失败：后台未返回响应。');
         }
 
-        const { ok, status, statusText, body, error, userMessage } = response;
-        if (userMessage) throw new Error(userMessage);
+        const { ok, status, statusText, body, error, userMessage, retryAfter } = response;
+        if (userMessage) {
+            const htmlErr = new Error(userMessage);
+            htmlErr.status = status;
+            throw htmlErr;
+        }
         if (!ok) {
             const details = body ? truncateText(body, 200) : (error || 'unknown error');
-            throw new Error(`翻译请求失败 (${status} ${statusText}): ${details}`);
+            const httpErr = new Error(`翻译请求失败 (${status} ${statusText}): ${details}`);
+            httpErr.status = status;
+            if (retryAfter) httpErr.retryAfter = retryAfter;
+            throw httpErr;
         }
 
         if (!body) return null;
@@ -3588,33 +3750,47 @@ var GhcnMaintenance = (() => {
     }
 
     function isKimiEndpoint(url) {
-        return getProviderHost(url) === 'api.moonshot.ai';
+        const host = getProviderHost(url);
+        return host === 'api.moonshot.ai' || host === 'api.moonshot.cn';
     }
 
     function isZhipuEndpoint(url) {
         return getProviderHost(url) === 'open.bigmodel.cn';
     }
 
+    function isVolcengineEndpoint(url) {
+        return /^ark\.[^.]+\.volces\.com$/i.test(getProviderHost(url));
+    }
+
     function applyOpenAiCompatibleRequestOptions(payload, providerConfig) {
         if (!payload) return payload;
 
+        const provider = String(providerConfig?.provider || '').trim().toLowerCase();
+        const modelName = String(providerConfig?.model || payload?.model || '').trim();
+        if (/^(?:o1|o3|o4|gpt-5)(?:[-_.]|$)/i.test(modelName) && Object.hasOwn(payload, 'temperature')) {
+            delete payload.temperature;
+        }
+
         // 兼容官方端点、本地桥接及使用原模型名的中转接口。
-        const isIndexTranslate = providerConfig?.provider === 'index_translate'
+        const isIndexTranslate = provider === 'index_translate'
             || getProviderHost(providerConfig?.url) === 'index-translate.bilibili.com'
-            || /(?:^|\/)Index-Translate(?:-|$)/i.test(String(providerConfig?.model || '').trim());
+            || /(?:^|\/)Index-Translate(?:-|$)/i.test(modelName);
         if (isIndexTranslate) {
             payload.stream = false;
             payload.chat_template_kwargs = { ...payload.chat_template_kwargs, enable_thinking: false };
-        } else if (isDeepSeekEndpoint(providerConfig?.url) || isKimiEndpoint(providerConfig?.url)) {
+        } else if (provider === 'deepseek' || provider === 'kimi' || isDeepSeekEndpoint(providerConfig?.url) || isKimiEndpoint(providerConfig?.url)) {
             payload.stream = false;
             payload.thinking = { type: 'disabled' };
-        } else if (isQwenEndpoint(providerConfig?.url)) {
+        } else if (provider === 'volcengine' || isVolcengineEndpoint(providerConfig?.url)) {
+            payload.stream = false;
+            payload.thinking = { type: 'disabled' };
+        } else if (provider === 'qwen' || isQwenEndpoint(providerConfig?.url)) {
             payload.stream = false;
             payload.enable_thinking = false;
-        } else if (isMiniMaxEndpoint(providerConfig?.url)) {
+        } else if (provider === 'minimax' || isMiniMaxEndpoint(providerConfig?.url)) {
             payload.stream = false;
             payload.reasoning_split = true;
-        } else if (isZhipuEndpoint(providerConfig?.url)) {
+        } else if (provider === 'zhipu' || isZhipuEndpoint(providerConfig?.url)) {
             payload.stream = false;
             payload.thinking = { type: 'disabled' };
             payload.do_sample = false;
@@ -3703,6 +3879,11 @@ var GhcnMaintenance = (() => {
         const preferSingleItem = !!options.preferSingleItem;
         const debugContext = options.debugContext || null;
         const debugPhase = options.debugPhase || 'provider';
+        const isCancelled = () => typeof options.shouldCancel === 'function' && Boolean(options.shouldCancel());
+
+        if (isCancelled()) {
+            return { translatedMap, totalTokens: 0 };
+        }
 
         texts.forEach(text => {
             const cacheKey = `${providerConfig.signature}|${text}`;
@@ -3720,11 +3901,11 @@ var GhcnMaintenance = (() => {
             }
         });
 
-        const usesAiBatchLimits = AI_CHAT_PROVIDERS.includes(providerConfig.provider) || providerConfig.provider === 'qwen_mt';
-        const maxBatchItems = preferSingleItem
+        const usesAiBatchLimits = AI_CHAT_PROVIDERS.includes(providerConfig.provider);
+        const maxBatchItems = (preferSingleItem || providerConfig.provider === 'qwen_mt')
             ? 1
             : (usesAiBatchLimits ? README_CONFIG.OPENAI_MAX_BATCH_ITEMS : README_CONFIG.MAX_BATCH_ITEMS);
-        const maxBatchChars = preferSingleItem
+        const maxBatchChars = (preferSingleItem || providerConfig.provider === 'qwen_mt')
             ? Number.MAX_SAFE_INTEGER
             : (usesAiBatchLimits ? README_CONFIG.OPENAI_MAX_BATCH_CHARS : README_CONFIG.MAX_BATCH_CHARS);
         const requestedConcurrency = Number(options.concurrency);
@@ -3744,6 +3925,7 @@ var GhcnMaintenance = (() => {
             batches,
             batchConcurrency,
             async (batch, batchIndex) => {
+                if (isCancelled()) return 0;
                 const startedAt = Date.now();
                 addReadmeDebugEvent(debugContext, 'batch_start', {
                     batchPhase: debugPhase,
@@ -3756,7 +3938,7 @@ var GhcnMaintenance = (() => {
                 });
 
                 try {
-                    const batchResult = await translateBatchWithFallback(batch, providerConfig);
+                    const batchResult = await translateBatchWithFallback(batch, providerConfig, { shouldCancel: isCancelled });
                     const batchTranslations = batchResult.translations;
                     const degradedFlags = batchResult.degradedFlags || batch.map(() => false);
                     let translatedItems = 0;
@@ -3765,6 +3947,7 @@ var GhcnMaintenance = (() => {
                     const preservedItems = [];
 
                     for (let index = 0; index < batch.length; index += 1) {
+                        if (isCancelled()) break;
                         const text = batch[index];
                         const degraded = Boolean(degradedFlags[index]);
                         let translated = normalizeTranslationText(batchTranslations[index]);
@@ -3774,7 +3957,7 @@ var GhcnMaintenance = (() => {
                         if (!degraded && !isUsableTranslation(text, translated) && batch.length > 1) {
                             retryRan = true;
                             try {
-                                const retry = await translateBatchWithFallback([text], providerConfig);
+                                const retry = await translateBatchWithFallback([text], providerConfig, { shouldCancel: isCancelled });
                                 extraTokens += retry.tokens;
                                 retryDegraded = Boolean(retry.degradedFlags?.[0]);
                                 translated = normalizeTranslationText(retry.translations[0]);
@@ -3835,6 +4018,7 @@ var GhcnMaintenance = (() => {
                     throw error;
                 }
             },
+            { shouldCancel: isCancelled },
         );
         totalTokens = batchResults.reduce((sum, tokens) => sum + tokens, 0);
 
@@ -3844,17 +4028,18 @@ var GhcnMaintenance = (() => {
         };
     }
 
-    async function mapWithConcurrency(items, concurrency, worker) {
+    async function mapWithConcurrency(items, concurrency, worker, options = {}) {
         const values = Array.isArray(items) ? items : [];
         if (!values.length) return [];
 
-        const results = new Array(values.length);
+        const isCancelled = () => typeof options.shouldCancel === 'function' && Boolean(options.shouldCancel());
+        const results = new Array(values.length).fill(0);
         let nextIndex = 0;
         let aborted = false;
         const workerCount = Math.min(values.length, Math.max(1, Number(concurrency) || 1));
 
         const runWorker = async () => {
-            while (!aborted) {
+            while (!aborted && !isCancelled()) {
                 const index = nextIndex;
                 nextIndex += 1;
                 if (index >= values.length) return;
@@ -3889,8 +4074,40 @@ var GhcnMaintenance = (() => {
             || /UNEXPECTED_EOF_WHILE_READING|ECONNRESET/i.test(message);
     }
 
+    function isRateLimitError(error) {
+        if (!error || (typeof isExtensionContextInvalidatedError === 'function' && isExtensionContextInvalidatedError(error))) {
+            return false;
+        }
+        const message = String(error?.message || error || '');
+        if (/HTML 页面/.test(message)) return false;
+        return error?.status === 429 || /\(\s*429\b/.test(message);
+    }
+
+    function getRetryDelayMs(error, retriesRemaining, defaultDelayMs) {
+        const retryAfterRaw = String(error?.retryAfter || '').trim();
+        if (/^\d+(?:\.\d+)?$/.test(retryAfterRaw)) {
+            const ms = Math.round(Number(retryAfterRaw) * 1000);
+            if (Number.isFinite(ms) && ms > 0) {
+                return Math.min(5000, Math.max(250, ms));
+            }
+        }
+        if (isRateLimitError(error)) {
+            return retriesRemaining >= 2 ? 500 : 1200;
+        }
+        return defaultDelayMs;
+    }
+
     async function translateBatchWithFallback(batch, providerConfig, options = {}) {
+        const isCancelled = () => typeof options.shouldCancel === 'function' && Boolean(options.shouldCancel());
         const gatewayRetriesLeft = Number.isInteger(options.gatewayRetriesLeft) ? options.gatewayRetriesLeft : 1;
+        const rateLimitRetriesLeft = Number.isInteger(options.rateLimitRetriesLeft) ? options.rateLimitRetriesLeft : 2;
+        if (isCancelled()) {
+            return {
+                translations: batch.slice(),
+                degradedFlags: batch.map(() => true),
+                tokens: 0,
+            };
+        }
         try {
             const result = await translateBatch(batch, providerConfig);
             const translations = result?.translations;
@@ -3907,15 +4124,28 @@ var GhcnMaintenance = (() => {
                 tokens,
             };
         } catch (error) {
-            if (gatewayRetriesLeft > 0 && isTransientGatewayError(error)) {
-                const waitMs = 350;
-                const delayFn = (typeof window !== 'undefined' && typeof window.setTimeout === 'function')
-                    ? window.setTimeout.bind(window)
-                    : setTimeout;
-                await new Promise((resolve) => delayFn(resolve, waitMs));
-                return translateBatchWithFallback(batch, providerConfig, {
-                    gatewayRetriesLeft: gatewayRetriesLeft - 1,
-                });
+            if (!isCancelled()) {
+                const canRetryRateLimit = rateLimitRetriesLeft > 0 && isRateLimitError(error);
+                const canRetryGateway = gatewayRetriesLeft > 0 && isTransientGatewayError(error);
+                if (canRetryRateLimit || canRetryGateway) {
+                    const waitMs = getRetryDelayMs(error, rateLimitRetriesLeft, 350);
+                    const delayFn = (typeof window !== 'undefined' && typeof window.setTimeout === 'function')
+                        ? window.setTimeout.bind(window)
+                        : setTimeout;
+                    await new Promise((resolve) => delayFn(resolve, waitMs));
+                    if (isCancelled()) {
+                        return {
+                            translations: batch.slice(),
+                            degradedFlags: batch.map(() => true),
+                            tokens: 0,
+                        };
+                    }
+                    return translateBatchWithFallback(batch, providerConfig, {
+                        shouldCancel: options.shouldCancel,
+                        gatewayRetriesLeft: canRetryGateway ? gatewayRetriesLeft - 1 : gatewayRetriesLeft,
+                        rateLimitRetriesLeft: canRetryRateLimit ? rateLimitRetriesLeft - 1 : rateLimitRetriesLeft,
+                    });
+                }
             }
 
             const isAiProvider = AI_CHAT_PROVIDERS.includes(providerConfig.provider) || providerConfig.provider === 'qwen_mt';
@@ -3928,7 +4158,7 @@ var GhcnMaintenance = (() => {
 
             // 单条仍失败：降级为原文占位（交由上层单条重试与补翻译 pass 处理），
             // 关键是让二分中已翻好的兄弟条目不再被一条坏内容连坐丢失。
-            if (batch.length <= 1) {
+            if (batch.length <= 1 || isCancelled()) {
                 return {
                     translations: batch.slice(),
                     degradedFlags: batch.map(() => true),
@@ -3939,8 +4169,8 @@ var GhcnMaintenance = (() => {
             // OpenAI 兼容接口在部分平台上会因 JSON 输出不稳定导致整批失败，二分缩小坏条目的影响范围。
             const parentTokens = Math.max(0, Number(error?.tokens) || 0);
             const midpoint = Math.ceil(batch.length / 2);
-            const left = await translateBatchWithFallback(batch.slice(0, midpoint), providerConfig);
-            const right = await translateBatchWithFallback(batch.slice(midpoint), providerConfig);
+            const left = await translateBatchWithFallback(batch.slice(0, midpoint), providerConfig, { shouldCancel: options.shouldCancel });
+            const right = await translateBatchWithFallback(batch.slice(midpoint), providerConfig, { shouldCancel: options.shouldCancel });
             return {
                 translations: [...left.translations, ...right.translations],
                 degradedFlags: [...left.degradedFlags, ...right.degradedFlags],
@@ -4174,6 +4404,7 @@ var GhcnMaintenance = (() => {
         const { translatedMap, totalTokens: tokens } = await translateTextsWithProvider(uniqueTexts, providerConfig, {
             debugContext,
             debugPhase: 'about',
+            shouldCancel: () => !isAboutRunValid(),
         });
         totalTokens = tokens;
         if (!isAboutRunValid()) return 0;
@@ -4430,9 +4661,10 @@ var GhcnMaintenance = (() => {
         }
     }
 
-    function pushReadmeDomMutationGuard() {
+    function pushReadmeDomMutationGuard(targetRoot = null) {
         readmeRuntime.domMutationGuardDepth += 1;
         readmeRuntime.isApplyingTranslation = true;
+        if (targetRoot) readmeRuntime.activeRoot = targetRoot;
     }
 
     function popReadmeDomMutationGuard() {
@@ -4441,13 +4673,14 @@ var GhcnMaintenance = (() => {
             window.setTimeout(() => {
                 if (readmeRuntime.domMutationGuardDepth === 0) {
                     readmeRuntime.isApplyingTranslation = false;
+                    readmeRuntime.activeRoot = null;
                 }
             }, 0);
         }
     }
 
-    function withReadmeDomMutationGuard(callback) {
-        pushReadmeDomMutationGuard();
+    function withReadmeDomMutationGuard(callback, targetRoot = null) {
+        pushReadmeDomMutationGuard(targetRoot);
         try {
             return callback();
         } finally {
@@ -4540,7 +4773,7 @@ var GhcnMaintenance = (() => {
     function sanitizeCachedHtmlTree(root) {
         if (!root || typeof root.querySelectorAll !== 'function') return;
 
-        root.querySelectorAll('script, style, iframe, object, embed, form, base, meta, link, template, turbo-frame, turbo-stream')
+        root.querySelectorAll('script, style, iframe, object, embed, form, base, meta, link, template, turbo-frame, turbo-stream, include-fragment, animate, set, animatetransform, foreignobject')
             .forEach((node) => node.remove());
 
         const baseHref = typeof window !== 'undefined' && window.location?.href
@@ -4554,10 +4787,7 @@ var GhcnMaintenance = (() => {
                     if (/^on/i.test(attrName)
                         || attrName === 'srcdoc'
                         || attrName === 'formaction'
-                        || attrName.startsWith('data-turbo-')
-                        || attrName === 'data-action'
-                        || attrName === 'data-remote'
-                        || attrName === 'data-method') {
+                        || /^data-(?:turbo(?:$|[-_])|action$|remote$|method$)/i.test(attrName)) {
                         el.removeAttribute(attr.name);
                     }
                 }
@@ -4626,11 +4856,11 @@ var GhcnMaintenance = (() => {
     function applyReadmeHtml(readmeEl, html) {
         return withReadmeDomMutationGuard(() => {
             replaceElementChildrenFromHtml(readmeEl, html);
-        });
+        }, readmeEl);
     }
 
     function applyReadmeTextGroupTranslations(rootEl, tasksByText, texts, translatedMap) {
-        return withReadmeDomMutationGuard(() => applyTextGroupTranslations(rootEl, tasksByText, texts, translatedMap));
+        return withReadmeDomMutationGuard(() => applyTextGroupTranslations(rootEl, tasksByText, texts, translatedMap), rootEl);
     }
 
     function applyTaskTranslations(rootEl, tasks, translatedMap) {
@@ -4649,7 +4879,7 @@ var GhcnMaintenance = (() => {
     }
 
     function applyReadmeTaskTranslations(rootEl, tasks, translatedMap) {
-        return withReadmeDomMutationGuard(() => applyTaskTranslations(rootEl, tasks, translatedMap));
+        return withReadmeDomMutationGuard(() => applyTaskTranslations(rootEl, tasks, translatedMap), rootEl);
     }
 
     async function waitForNextPaint() {
@@ -4676,12 +4906,22 @@ var GhcnMaintenance = (() => {
     function scheduleReadmeTranslation(reason) {
         if (!FeatureSet.enable_extension) return;
 
+        const now = Date.now();
         if (readmeRuntime.timerId) {
+            if (reason === 'mutation'
+                && readmeRuntime.firstScheduledAt
+                && now - readmeRuntime.firstScheduledAt >= 600) {
+                return;
+            }
             window.clearTimeout(readmeRuntime.timerId);
+        } else {
+            readmeRuntime.firstScheduledAt = now;
         }
 
+        const immediate = reason === 'native:api' || reason === 'DOMContentLoaded' || reason === 'immediate';
         readmeRuntime.timerId = window.setTimeout(() => {
             readmeRuntime.timerId = 0;
+            readmeRuntime.firstScheduledAt = 0;
             runReadmeTranslation(reason).catch(err => {
                 if (isExtensionContextInvalidatedError(err)) {
                     console.info('[README翻译] 插件上下文已失效（插件已更新或重载），请刷新当前 GitHub 页面后继续使用。');
@@ -4689,7 +4929,7 @@ var GhcnMaintenance = (() => {
                 }
                 console.error('[README翻译] 执行失败:', err);
             });
-        }, README_CONFIG.DEBOUNCE_MS);
+        }, immediate ? 0 : README_CONFIG.DEBOUNCE_MS);
     }
 
     async function runReadmeTranslation(reason) {
@@ -5000,7 +5240,7 @@ var GhcnMaintenance = (() => {
                         const { translatedMap, totalTokens: groupTokens } = await translateTextsWithProvider(
                             groupTexts,
                             providerConfig,
-                            { debugContext, debugPhase: passName, debugBatchIndex: index, concurrency: 1 },
+                            { debugContext, debugPhase: passName, debugBatchIndex: index, concurrency: 1, shouldCancel: () => !isRunValid() },
                         );
 
                         // 软导航与开关防重入校验：若网络请求期间用户已跳转、关闭开关或节点已卸载，安全放弃本次 DOM 回填
@@ -5028,7 +5268,7 @@ var GhcnMaintenance = (() => {
                 const { translatedMap, totalTokens: tokens } = await translateTextsWithProvider(
                     uniqueTexts,
                     providerConfig,
-                    { debugContext, debugPhase: passName, debugBatchIndex: 0 },
+                    { debugContext, debugPhase: passName, debugBatchIndex: 0, shouldCancel: () => !isRunValid() },
                 );
                 passTokens += tokens;
 
@@ -5084,7 +5324,7 @@ var GhcnMaintenance = (() => {
             const { translatedMap, totalTokens: retryTokens } = await translateTextsWithProvider(
                 retryTexts,
                 providerConfig,
-                { preferSingleItem: true, debugContext, debugPhase: `retry_${attempt + 1}` },
+                { preferSingleItem: true, debugContext, debugPhase: `retry_${attempt + 1}`, shouldCancel: () => !isRunValid() },
             );
             totalTokens += retryTokens;
 
@@ -5525,6 +5765,34 @@ var GhcnMaintenance = (() => {
     function injectIssuePrControlStyles() {
         if (document.getElementById('ghcn-discussion-translate-style')) return;
 
+        const renderDarkScopeCss = (scopes, indent = '            ') => {
+            const s = (target) => scopes.map((scope) => `${scope} ${target}`).join(`,\n${indent}`);
+            return `
+${indent}${s('.ghcn-discussion-translate-btn')} {
+${indent}    background-color: var(--button-default-bgColor-rest, #21262d);
+${indent}    border-color: var(--button-default-borderColor-rest, rgba(240, 246, 252, 0.1));
+${indent}    color: var(--button-default-fgColor-rest, #c9d1d9);
+${indent}}
+${indent}${s('.ghcn-discussion-translate-btn:hover')} {
+${indent}    background-color: var(--button-default-bgColor-hover, #30363d);
+${indent}    border-color: var(--button-default-borderColor-hover, #8b949e);
+${indent}    color: var(--button-default-fgColor-rest, #ffffff);
+${indent}}
+${indent}${s('.ghcn-discussion-translation-panel')} {
+${indent}    background: var(--bgColor-muted, #161b22) !important;
+${indent}    border: 1px solid var(--borderColor-default, #30363d) !important;
+${indent}    border-left: 3px solid var(--borderColor-accent-emphasis, #1f6feb) !important;
+${indent}    color: var(--fgColor-default, #e6edf3) !important;
+${indent}}
+${indent}${s('.ghcn-discussion-translation-panel blockquote')} {
+${indent}    color: var(--fgColor-muted, #848d97) !important;
+${indent}    border-left-color: var(--borderColor-default, #30363d) !important;
+${indent}}
+${indent}${s('.ghcn-discussion-translation-panel hr')} {
+${indent}    background-color: var(--borderColor-default, #30363d) !important;
+${indent}}`;
+        };
+
         const style = document.createElement('style');
         style.id = 'ghcn-discussion-translate-style';
         style.textContent = `
@@ -5594,28 +5862,10 @@ var GhcnMaintenance = (() => {
                 color: var(--fgColor-muted, #656d76);
                 border-left: 0.25em solid var(--borderColor-default, #d0d7de);
             }
-            [data-color-mode="dark"] .ghcn-discussion-translate-btn {
-                background-color: var(--button-default-bgColor-rest, #21262d);
-                border-color: var(--button-default-borderColor-rest, rgba(240, 246, 252, 0.1));
-                color: var(--button-default-fgColor-rest, #c9d1d9);
+${renderDarkScopeCss(['[data-color-mode="dark"]', '[data-color-mode="light"][data-light-theme*="dark"]'])}
+            @media (prefers-color-scheme: dark) {${renderDarkScopeCss(['[data-color-mode="auto"]:not([data-dark-theme*="light"])'], '                ')}
             }
-            [data-color-mode="dark"] .ghcn-discussion-translate-btn:hover {
-                background-color: var(--button-default-bgColor-hover, #30363d);
-                border-color: var(--button-default-borderColor-hover, #8b949e);
-                color: var(--button-default-fgColor-rest, #ffffff);
-            }
-            [data-color-mode="dark"] .ghcn-discussion-translation-panel {
-                background: var(--bgColor-muted, #161b22) !important;
-                border: 1px solid var(--borderColor-default, #30363d) !important;
-                border-left: 3px solid var(--borderColor-accent-emphasis, #1f6feb) !important;
-                color: var(--fgColor-default, #e6edf3) !important;
-            }
-            [data-color-mode="dark"] .ghcn-discussion-translation-panel blockquote {
-                color: var(--fgColor-muted, #848d97) !important;
-                border-left-color: var(--borderColor-default, #30363d) !important;
-            }
-            [data-color-mode="dark"] .ghcn-discussion-translation-panel hr {
-                background-color: var(--borderColor-default, #30363d) !important;
+            @media (prefers-color-scheme: light) {${renderDarkScopeCss(['[data-color-mode="auto"][data-light-theme*="dark"]'], '                ')}
             }
             .ghcn-discussion-translation-panel[hidden],
             [data-ghcn-discussion-hidden="true"] {
@@ -6007,7 +6257,7 @@ var GhcnMaintenance = (() => {
                         return false;
                     }
                     const groupTexts = [...new Set(groups[index].map(task => task.normalizedText))];
-                    const { translatedMap, totalTokens: groupTokens } = await translateTextsWithProvider(groupTexts, providerConfig);
+                    const { translatedMap, totalTokens: groupTokens } = await translateTextsWithProvider(groupTexts, providerConfig, { shouldCancel: () => !isRunValid() });
                     if (!isRunValid()) {
                         if (isCurrentRun()) restoreIssuePrBody(item);
                         return false;
@@ -6020,7 +6270,7 @@ var GhcnMaintenance = (() => {
                     }
                 }
             } else {
-                const { translatedMap, totalTokens: tokens } = await translateTextsWithProvider(uniqueTexts, providerConfig);
+                const { translatedMap, totalTokens: tokens } = await translateTextsWithProvider(uniqueTexts, providerConfig, { shouldCancel: () => !isRunValid() });
                 if (!isRunValid()) {
                     if (isCurrentRun()) restoreIssuePrBody(item);
                     return false;
@@ -6607,8 +6857,10 @@ Strict rules:
         closeCollaborationModal();
 
         const initialDraft = (textarea?.value || '').trim();
+        const openerEl = document.activeElement;
         let activeMode = detectDefaultCollaborationMode(textarea);
         let isBusy = false;
+        let polishSeq = 0;
 
         const overlay = document.createElement('div');
         overlay.className = 'ghcn-collab-overlay';
@@ -6616,16 +6868,19 @@ Strict rules:
 
         const modal = document.createElement('div');
         modal.className = 'ghcn-collab-modal';
+        modal.setAttribute('role', 'dialog');
+        modal.setAttribute('aria-modal', 'true');
+        modal.setAttribute('aria-labelledby', 'ghcn-collab-dialog-title');
 
         // Header
         const header = document.createElement('div');
         header.className = 'ghcn-collab-header';
         header.innerHTML = `
             <div class="ghcn-collab-title-wrap">
-                <h3 class="ghcn-collab-title"><span class="ghcn-collab-title-icon" aria-hidden="true">${COLLAB_ICONS.sparkle}</span> GitHub 协作润色助手</h3>
+                <h3 id="ghcn-collab-dialog-title" class="ghcn-collab-title"><span class="ghcn-collab-title-icon" aria-hidden="true">${COLLAB_ICONS.sparkle}</span> GitHub 协作润色助手</h3>
                 <p class="ghcn-collab-subtitle">将中文草稿润色为规范、地道的开源英文 Markdown</p>
             </div>
-            <button type="button" class="ghcn-collab-close" title="关闭 (Esc)">×</button>
+            <button type="button" class="ghcn-collab-close" title="关闭 (Esc)" aria-label="关闭 (Esc)">×</button>
         `;
 
         // Mode switch tabs
@@ -6638,11 +6893,14 @@ Strict rules:
             modeBtn.dataset.mode = mode.id;
             modeBtn.title = mode.desc;
             modeBtn.textContent = mode.label;
+            modeBtn.setAttribute('aria-pressed', mode.id === activeMode ? 'true' : 'false');
             modeBtn.addEventListener('click', () => {
                 if (isBusy || activeMode === mode.id) return;
                 activeMode = mode.id;
                 modeBar.querySelectorAll('.ghcn-collab-mode-btn').forEach((btn) => {
-                    btn.classList.toggle('is-active', btn.dataset.mode === activeMode);
+                    const active = btn.dataset.mode === activeMode;
+                    btn.classList.toggle('is-active', active);
+                    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
                 });
                 if (draftArea.value.trim()) {
                     triggerPolish();
@@ -6737,6 +6995,12 @@ Strict rules:
         overlay.appendChild(modal);
 
         // Polish runner
+        const setModeButtonsDisabled = (disabled) => {
+            modeBar.querySelectorAll('.ghcn-collab-mode-btn').forEach((btn) => {
+                btn.disabled = disabled;
+            });
+        };
+
         const triggerPolish = async () => {
             const draft = draftArea.value.trim();
             if (!draft) {
@@ -6746,21 +7010,26 @@ Strict rules:
                 return;
             }
 
+            const seq = ++polishSeq;
+            const requestMode = activeMode;
             isBusy = true;
             statusEl.className = 'ghcn-collab-status';
             statusEl.innerHTML = '<span class="ghcn-collab-spinner"></span> 正在思考并组织 Markdown 结构...';
             polishBtn.disabled = true;
             applyBtn.disabled = true;
             copyBtn.disabled = true;
+            setModeButtonsDisabled(true);
 
             try {
-                const result = await polishCollaborationDraft(draft, activeMode);
+                const result = await polishCollaborationDraft(draft, requestMode);
+                if (!overlay.isConnected || seq !== polishSeq) return;
                 previewArea.value = result.text;
                 statusEl.className = 'ghcn-collab-status is-success';
                 statusEl.textContent = `润色完成（消耗 ${result.tokens} tokens，耗时 ${Math.round(result.durationMs)}ms）`;
                 applyBtn.disabled = false;
                 copyBtn.disabled = false;
             } catch (error) {
+                if (!overlay.isConnected || seq !== polishSeq) return;
                 statusEl.className = 'ghcn-collab-status is-error';
                 statusEl.textContent = `润色失败: ${normalizeRuntimeErrorMessage(error)}`;
                 if (previewArea.value.trim()) {
@@ -6768,8 +7037,11 @@ Strict rules:
                     copyBtn.disabled = false;
                 }
             } finally {
-                isBusy = false;
-                polishBtn.disabled = false;
+                if (seq === polishSeq) {
+                    isBusy = false;
+                    polishBtn.disabled = false;
+                    setModeButtonsDisabled(false);
+                }
             }
         };
 
@@ -6834,9 +7106,13 @@ Strict rules:
         window.addEventListener('keydown', keyHandler);
 
         const cleanupListeners = () => {
+            polishSeq += 1;
             window.clearTimeout(copyResetTimer);
             copyResetTimer = 0;
             window.removeEventListener('keydown', keyHandler);
+            if (openerEl && openerEl.isConnected && typeof openerEl.focus === 'function') {
+                openerEl.focus();
+            }
         };
         const originalRemove = overlay.remove.bind(overlay);
         overlay.remove = () => {
@@ -6961,6 +7237,66 @@ Strict rules:
     function injectCollaborationControlStyles() {
         if (document.getElementById('ghcn-collab-style')) return;
 
+        const renderDarkScopeCss = (scopes, indent = '            ') => {
+            const s = (target) => scopes.map((scope) => `${scope} ${target}`).join(`,\n${indent}`);
+            return `
+${indent}${s('.ghcn-collab-btn')} {
+${indent}    background-color: var(--button-default-bgColor-rest, #21262d) !important;
+${indent}    border-color: var(--button-default-borderColor-rest, rgba(240, 246, 252, 0.1)) !important;
+${indent}    color: var(--button-default-fgColor-rest, #c9d1d9) !important;
+${indent}}
+${indent}${s('.ghcn-collab-btn:hover')} {
+${indent}    background-color: var(--button-default-bgColor-hover, #30363d) !important;
+${indent}    border-color: var(--button-default-borderColor-hover, #8b949e) !important;
+${indent}    color: var(--button-default-fgColor-rest, #ffffff) !important;
+${indent}}
+${indent}${s('.ghcn-collab-btn .ghcn-collab-btn-icon')},
+${indent}${s('.ghcn-collab-title-icon')} {
+${indent}    color: #a371f7 !important;
+${indent}}
+${indent}${s('.ghcn-collab-modal')} {
+${indent}    background: var(--bgColor-default, #0d1117);
+${indent}    color: var(--fgColor-default, #e6edf3);
+${indent}    border-color: var(--borderColor-default, #30363d);
+${indent}}
+${indent}${s('.ghcn-collab-header')},
+${indent}${s('.ghcn-collab-col-header')},
+${indent}${s('.ghcn-collab-footer')} {
+${indent}    background: var(--bgColor-muted, #161b22);
+${indent}    border-color: var(--borderColor-muted, #30363d);
+${indent}}
+${indent}${s('.ghcn-collab-modes')},
+${indent}${s('.ghcn-collab-body')},
+${indent}${s('.ghcn-collab-textarea')} {
+${indent}    background: var(--bgColor-default, #0d1117);
+${indent}    color: var(--fgColor-default, #e6edf3);
+${indent}    border-color: var(--borderColor-muted, #30363d);
+${indent}}
+${indent}${s('.ghcn-collab-title')} {
+${indent}    color: var(--fgColor-default, #e6edf3);
+${indent}}
+${indent}${s('.ghcn-collab-subtitle')},
+${indent}${s('.ghcn-collab-col-header')},
+${indent}${s('.ghcn-collab-status')},
+${indent}${s('.ghcn-collab-close')} {
+${indent}    color: var(--fgColor-muted, #848d97);
+${indent}}
+${indent}${s('.ghcn-collab-close:hover')} {
+${indent}    background: rgba(255, 255, 255, 0.08);
+${indent}    color: var(--fgColor-default, #e6edf3);
+${indent}}
+${indent}${s('.ghcn-collab-mode-btn')},
+${indent}${s('.ghcn-collab-action-btn:not(.ghcn-collab-action-btn--primary):not(.ghcn-collab-action-btn--apply)')} {
+${indent}    background: var(--button-default-bgColor-rest, #21262d);
+${indent}    border-color: var(--button-default-borderColor-rest, rgba(240, 246, 252, 0.1));
+${indent}    color: var(--fgColor-default, #e6edf3);
+${indent}}
+${indent}${s('.ghcn-collab-spinner')} {
+${indent}    border-color: #a371f7;
+${indent}    border-right-color: transparent;
+${indent}}`;
+        };
+
         const style = document.createElement('style');
         style.id = 'ghcn-collab-style';
         style.textContent = `
@@ -7018,19 +7354,6 @@ Strict rules:
                 top: -3.5px;
                 vertical-align: middle;
                 align-self: center;
-            }
-            [data-color-mode="dark"] .ghcn-collab-btn {
-                background-color: var(--button-default-bgColor-rest, #21262d) !important;
-                border-color: var(--button-default-borderColor-rest, rgba(240, 246, 252, 0.1)) !important;
-                color: var(--button-default-fgColor-rest, #c9d1d9) !important;
-            }
-            [data-color-mode="dark"] .ghcn-collab-btn:hover {
-                background-color: var(--button-default-bgColor-hover, #30363d) !important;
-                border-color: var(--button-default-borderColor-hover, #8b949e) !important;
-                color: var(--button-default-fgColor-rest, #ffffff) !important;
-            }
-            [data-color-mode="dark"] .ghcn-collab-btn .ghcn-collab-btn-icon {
-                color: #a371f7 !important;
             }
             .ghcn-collab-fallback-bar {
                 display: flex;
@@ -7107,7 +7430,7 @@ Strict rules:
                 transition: background-color 0.15s, color 0.15s;
             }
             .ghcn-collab-close:hover {
-                background: rgba(0, 0, 0, 0.08);
+                background: rgba(128, 128, 128, 0.14);
                 color: var(--fgColor-default, #1f2328);
             }
             .ghcn-collab-title-icon {
@@ -7135,9 +7458,13 @@ Strict rules:
                 transition: all 0.15s ease;
                 white-space: nowrap;
             }
-            .ghcn-collab-mode-btn:hover {
+            .ghcn-collab-mode-btn:hover:not(:disabled) {
                 background: var(--button-default-bgColor-hover, #f3f4f6);
                 border-color: var(--borderColor-default, #d0d7de);
+            }
+            .ghcn-collab-mode-btn:disabled {
+                cursor: not-allowed;
+                opacity: 0.6;
             }
             .ghcn-collab-mode-btn.is-active {
                 background: var(--fgColor-default, #1f2328);
@@ -7200,6 +7527,8 @@ Strict rules:
                 display: flex;
                 align-items: center;
                 justify-content: space-between;
+                gap: 12px;
+                flex-wrap: wrap;
                 padding: 12px 20px;
                 background: var(--bgColor-muted, #f6f8fa);
                 border-top: 1px solid var(--borderColor-muted, #d8dee4);
@@ -7216,10 +7545,10 @@ Strict rules:
                 max-width: 50%;
             }
             .ghcn-collab-status.is-error {
-                color: #cf222e;
+                color: var(--fgColor-danger, #cf222e);
             }
             .ghcn-collab-status.is-success {
-                color: #1a7f37;
+                color: var(--fgColor-success, #1a7f37);
             }
             .ghcn-collab-spinner {
                 display: inline-block;
@@ -7238,6 +7567,7 @@ Strict rules:
                 display: flex;
                 align-items: center;
                 gap: 10px;
+                flex-wrap: wrap;
             }
             .ghcn-collab-action-btn {
                 border: 1px solid var(--borderColor-default, #d0d7de);
@@ -7278,6 +7608,33 @@ Strict rules:
             .ghcn-collab-action-btn--apply:hover:not(:disabled) {
                 background: #1a7f37;
                 color: #ffffff;
+            }
+${renderDarkScopeCss(['[data-color-mode="dark"]', '[data-color-mode="light"][data-light-theme*="dark"]'])}
+            @media (prefers-color-scheme: dark) {${renderDarkScopeCss(['[data-color-mode="auto"]:not([data-dark-theme*="light"])'], '                ')}
+            }
+            @media (prefers-color-scheme: light) {${renderDarkScopeCss(['[data-color-mode="auto"][data-light-theme*="dark"]'], '                ')}
+            }
+            @media (max-width: 720px) {
+                .ghcn-collab-overlay {
+                    padding: 10px;
+                }
+                .ghcn-collab-modal {
+                    height: 92vh;
+                }
+                .ghcn-collab-body {
+                    flex-direction: column;
+                }
+                .ghcn-collab-col {
+                    border-right: none;
+                    border-bottom: 1px solid var(--borderColor-muted, #d8dee4);
+                }
+                .ghcn-collab-col:last-child {
+                    border-bottom: none;
+                }
+                .ghcn-collab-status {
+                    max-width: 100%;
+                    width: 100%;
+                }
             }
         `;
         document.head.appendChild(style);
@@ -7518,12 +7875,16 @@ Strict rules:
         const sourceHash = getTldrSourceHash(readmeRoot);
 
         let btn = document.querySelector('[data-ghcn-tldr="header-btn"]');
+        let wasActive = false;
+        let wasLoading = false;
         if (btn) {
             btn.__ghcnTldrOnToggle = onToggle;
             btn.dataset.sourceHash = sourceHash;
             if (btn.parentElement === headerActions.container && btn.nextElementSibling === headerActions.beforeEl) {
                 return btn;
             }
+            wasActive = Boolean(btn.classList?.contains('is-active'));
+            wasLoading = Boolean(btn.classList?.contains('is-loading'));
             btn.remove();
         }
 
@@ -7532,6 +7893,9 @@ Strict rules:
         btn.setAttribute('data-component', 'Button');
         btn.setAttribute('data-size', 'small');
         btn.className = 'ghcn-tldr-header-btn btn btn-sm Button--primary Button--small Button tooltipped tooltipped-w';
+        if (wasActive) btn.classList.add('is-active');
+        if (wasLoading) btn.classList.add('is-loading');
+        btn.setAttribute('aria-expanded', wasActive ? 'true' : 'false');
         btn.setAttribute('aria-label', 'AI 项目速读 (TL;DR)');
         btn.title = 'AI 项目速读 (TL;DR)';
         btn.dataset.ghcnTldr = 'header-btn';
@@ -7658,7 +8022,8 @@ Strict rules:
                 try {
                     await executeTldrGeneration(card, repoInfo, readmeRoot, sourceHash);
                 } finally {
-                    btn.classList.remove('is-loading');
+                    const liveHeaderBtn = document.querySelector('[data-ghcn-tldr="header-btn"]') || btn;
+                    liveHeaderBtn.classList.remove('is-loading');
                 }
             }
         });
@@ -7926,13 +8291,14 @@ Strict rules:
 
         const refreshBtn = card.querySelector('[data-ghcn-tldr-action="refresh"]');
         refreshBtn?.addEventListener('click', async () => {
-            const headerBtn = document.querySelector('[data-ghcn-tldr="header-btn"]');
-            headerBtn?.classList.add('is-loading');
+            const startHeaderBtn = document.querySelector('[data-ghcn-tldr="header-btn"]');
+            startHeaderBtn?.classList.add('is-loading');
             refreshBtn?.classList.add('is-loading');
             try {
                 await executeTldrGeneration(card, repoInfo, readmeRoot, sourceHash);
             } finally {
-                headerBtn?.classList.remove('is-loading');
+                const liveHeaderBtn = document.querySelector('[data-ghcn-tldr="header-btn"]') || startHeaderBtn;
+                liveHeaderBtn?.classList.remove('is-loading');
                 refreshBtn?.classList.remove('is-loading');
             }
         });
@@ -8066,10 +8432,12 @@ Strict rules:
             if (!isGenValid()) return;
 
             renderTldrContent(card, summaryText, repoInfo, readmeRoot, activeSourceHash, false);
-            if (headerBtn) {
-                headerBtn.classList.remove('is-loading');
-                headerBtn.classList.add('is-active');
-                headerBtn.setAttribute('aria-expanded', 'true');
+            const liveHeaderBtn = document.querySelector('[data-ghcn-tldr="header-btn"]') || headerBtn;
+            if (liveHeaderBtn) {
+                const isCardVisible = card.style.display !== 'none';
+                liveHeaderBtn.classList.remove('is-loading');
+                liveHeaderBtn.classList.toggle('is-active', isCardVisible);
+                liveHeaderBtn.setAttribute('aria-expanded', isCardVisible ? 'true' : 'false');
             }
         } catch (error) {
             if (!isTldrContextInvalidated(error)) {
@@ -8077,8 +8445,9 @@ Strict rules:
             }
             if (!isGenValid()) return;
             renderTldrError(card, normalizeRuntimeErrorMessage(error), repoInfo, readmeRoot, activeSourceHash);
-            if (headerBtn) {
-                headerBtn.classList.remove('is-loading');
+            const liveHeaderBtn = document.querySelector('[data-ghcn-tldr="header-btn"]') || headerBtn;
+            if (liveHeaderBtn) {
+                liveHeaderBtn.classList.remove('is-loading');
             }
         } finally {
             if (genSeq === tldrRuntime.genSeq) {
@@ -8091,6 +8460,55 @@ Strict rules:
 
     function injectTldrCapsuleStyles() {
         if (document.getElementById('ghcn-tldr-style')) return;
+
+        const renderTldrDarkScopeCss = (scopes, indent = '            ') => {
+            const s = (target) => scopes.map((scope) => `${scope} ${target}`).join(`,\n${indent}`);
+            return `
+${indent}${s('.ghcn-tldr-header-btn')} {
+${indent}    background-color: var(--button-primary-bgColor-rest, #238636) !important;
+${indent}    border-color: var(--button-primary-borderColor-rest, rgba(240, 246, 252, 0.1)) !important;
+${indent}    color: var(--button-primary-fgColor-rest, #ffffff) !important;
+${indent}}
+${indent}${s('.ghcn-tldr-header-btn:hover')} {
+${indent}    background-color: var(--button-primary-bgColor-hover, #2ea043) !important;
+${indent}    border-color: var(--button-primary-borderColor-hover, rgba(240, 246, 252, 0.1)) !important;
+${indent}    color: var(--button-primary-fgColor-rest, #ffffff) !important;
+${indent}}
+${indent}${s('.ghcn-tldr-tool-btn')} {
+${indent}    background-color: var(--button-default-bgColor-rest, #21262d) !important;
+${indent}    border-color: var(--button-default-borderColor-rest, rgba(240, 246, 252, 0.1)) !important;
+${indent}    color: var(--button-default-fgColor-rest, #c9d1d9) !important;
+${indent}}
+${indent}${s('.ghcn-tldr-tool-btn:hover')} {
+${indent}    background-color: var(--button-default-bgColor-hover, #30363d) !important;
+${indent}    border-color: var(--button-default-borderColor-hover, #8b949e) !important;
+${indent}    color: var(--button-default-fgColor-rest, #ffffff) !important;
+${indent}}
+${indent}${s('.ghcn-tldr-tool-btn:active')} {
+${indent}    background-color: var(--button-default-bgColor-active, #282e33) !important;
+${indent}}
+${indent}${s('.ghcn-tldr-tool-btn.is-loading .ghcn-tldr-tool-icon')} {
+${indent}    color: #a371f7 !important;
+${indent}}
+${indent}${s('.ghcn-tldr-header-icon')},
+${indent}${s('.ghcn-tldr-header-text')} {
+${indent}    color: var(--button-primary-fgColor-rest, #ffffff) !important;
+${indent}}
+${indent}${s('.ghcn-tldr-card')} {
+${indent}    background-color: var(--bgColor-muted, #161b22) !important;
+${indent}    border-bottom-color: var(--borderColor-muted, #30363d) !important;
+${indent}}
+${indent}${s('.ghcn-tldr-header')} {
+${indent}    background-color: var(--bgColor-muted, #161b22) !important;
+${indent}}
+${indent}${s('.ghcn-tldr-card.is-completed .ghcn-tldr-header')} {
+${indent}    border-bottom-color: var(--borderColor-muted, #30363d) !important;
+${indent}}
+${indent}${s('.ghcn-tldr-body')} {
+${indent}    background-color: rgba(46, 160, 67, 0.08) !important;
+${indent}    color: var(--fgColor-default, #e6edf3) !important;
+${indent}}`;
+        };
 
         const style = document.createElement('style');
         style.id = 'ghcn-tldr-style';
@@ -8301,36 +8719,6 @@ Strict rules:
                 animation: ghcn-tldr-spin 0.8s linear infinite !important;
                 color: var(--button-primary-fgColor-rest, #ffffff) !important;
             }
-            [data-color-mode="dark"] .ghcn-tldr-header-btn {
-                background-color: var(--button-primary-bgColor-rest, #238636) !important;
-                border-color: var(--button-primary-borderColor-rest, rgba(240, 246, 252, 0.1)) !important;
-                color: var(--button-primary-fgColor-rest, #ffffff) !important;
-            }
-            [data-color-mode="dark"] .ghcn-tldr-header-btn:hover {
-                background-color: var(--button-primary-bgColor-hover, #2ea043) !important;
-                border-color: var(--button-primary-borderColor-hover, rgba(240, 246, 252, 0.1)) !important;
-                color: var(--button-primary-fgColor-rest, #ffffff) !important;
-            }
-            [data-color-mode="dark"] .ghcn-tldr-tool-btn {
-                background-color: var(--button-default-bgColor-rest, #21262d) !important;
-                border-color: var(--button-default-borderColor-rest, rgba(240, 246, 252, 0.1)) !important;
-                color: var(--button-default-fgColor-rest, #c9d1d9) !important;
-            }
-            [data-color-mode="dark"] .ghcn-tldr-tool-btn:hover {
-                background-color: var(--button-default-bgColor-hover, #30363d) !important;
-                border-color: var(--button-default-borderColor-hover, #8b949e) !important;
-                color: var(--button-default-fgColor-rest, #ffffff) !important;
-            }
-            [data-color-mode="dark"] .ghcn-tldr-tool-btn:active {
-                background-color: var(--button-default-bgColor-active, #282e33) !important;
-            }
-            [data-color-mode="dark"] .ghcn-tldr-tool-btn.is-loading .ghcn-tldr-tool-icon {
-                color: #a371f7 !important;
-            }
-            [data-color-mode="dark"] .ghcn-tldr-header-icon,
-            [data-color-mode="dark"] .ghcn-tldr-header-text {
-                color: var(--button-primary-fgColor-rest, #ffffff) !important;
-            }
             .ghcn-tldr-body {
                 padding: 14px 18px !important;
                 background-color: #f6faf7 !important;
@@ -8342,19 +8730,10 @@ Strict rules:
                 color: var(--fgColor-default, #1f2328);
                 box-sizing: border-box;
             }
-            [data-color-mode="dark"] .ghcn-tldr-card {
-                background-color: var(--bgColor-muted, #161b22) !important;
-                border-bottom-color: var(--borderColor-muted, #30363d) !important;
+${renderTldrDarkScopeCss(['[data-color-mode="dark"]', '[data-color-mode="light"][data-light-theme*="dark"]'])}
+            @media (prefers-color-scheme: dark) {${renderTldrDarkScopeCss(['[data-color-mode="auto"]:not([data-dark-theme*="light"])'], '                ')}
             }
-            [data-color-mode="dark"] .ghcn-tldr-header {
-                background-color: var(--bgColor-muted, #161b22) !important;
-            }
-            [data-color-mode="dark"] .ghcn-tldr-card.is-completed .ghcn-tldr-header {
-                border-bottom-color: var(--borderColor-muted, #30363d) !important;
-            }
-            [data-color-mode="dark"] .ghcn-tldr-body {
-                background-color: rgba(46, 160, 67, 0.08) !important;
-                color: var(--fgColor-default, #e6edf3) !important;
+            @media (prefers-color-scheme: light) {${renderTldrDarkScopeCss(['[data-color-mode="auto"][data-light-theme*="dark"]'], '                ')}
             }
             .ghcn-tldr-row {
                 font-size: 13px;
@@ -8497,6 +8876,8 @@ Strict rules:
         updatePageConfig(reason);
         if (FeatureSet.enable_extension && pageConfig.currentPageType) {
             traverseNode(document.body);
+            if (typeof transTitle === 'function') transTitle();
+            if (typeof transBySelector === 'function') transBySelector();
         }
 
         // 配置读取可能在 DOMContentLoaded 之后完成；此时仍需立即安装观察器并触发 README 扫描。

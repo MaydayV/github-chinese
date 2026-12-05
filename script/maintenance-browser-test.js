@@ -6,9 +6,10 @@ const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 const tools = read('chrome/src/core/maintenance-tools.js');
 const maintenance = read('chrome/src/features/maintenance.js');
 const options = read('chrome/options/maintenance.js');
+const background = read('chrome/background.js');
 const defaults = read('chrome/options/options.js').match(/const DEFAULTS = \{[\s\S]*?\n\};/)[0];
 const html = read('chrome/options/options.html');
-const start = html.indexOf('      <section class="tab-panel maintenance-panel" data-tab-panel="maintenance">');
+const start = html.search(/<section[^>]*data-tab-panel="maintenance"[^>]*>/);
 const end = html.indexOf('      <section class="footer-meta">', start);
 if (start === -1 || end === -1) throw new Error('maintenance panel not found in options.html');
 const panel = html.slice(start, end);
@@ -48,7 +49,10 @@ ${defaults}
 const store={local:{},sync:{readme_openai_api_key:'existing-secret'}};let reloads=0;
 const location={reload:()=>reloads++};const confirm=()=>true;
 const area=name=>({get:async query=>typeof query==='string'?{[query]:store[name][query]}:Object.fromEntries(Object.entries(query).map(([key,value])=>[key,store[name][key]??value])),set:async values=>Object.assign(store[name],values)});
-const chrome={storage:{local:area('local'),sync:area('sync')},runtime:{sendMessage:(message,callback)=>{store.local[GhcnMaintenance.MISS_KEY]=[];callback({ok:true});}}};
+let onMessage;
+const chrome={storage:{local:area('local'),sync:area('sync')},runtime:{onInstalled:{addListener(){}},onStartup:{addListener(){}},onMessage:{addListener(fn){onMessage=fn}},sendMessage:(message,callback)=>onMessage(message,{},callback)}};
+${tools}
+${background}
 document.body.innerHTML=${JSON.stringify(panel)};
 ${options}
 document.dispatchEvent(new Event('DOMContentLoaded'));const tick=()=>new Promise(resolve=>setTimeout(resolve,20));await tick();

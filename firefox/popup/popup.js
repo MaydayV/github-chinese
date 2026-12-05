@@ -96,57 +96,52 @@ async function init() {
     chrome.runtime.openOptionsPage();
   });
 
-  await initUpdateNotice();
-  const exclude = byId('excludeCurrent');
-  const excludeStatus = byId('excludeStatus');
-  const showExcludeStatus = (message) => {
-    if (excludeStatus) {
-      excludeStatus.textContent = message;
-      excludeStatus.hidden = !message;
-    } else if (byId('status')) {
-      byId('status').textContent = message;
-    }
-  };
-  try {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    const current = tab?.id ? await chrome.tabs.sendMessage(tab.id, { type: 'ghcn-current-page' }) : null;
-    if (!current?.scope) { exclude.disabled = true; return; }
-    if (current.inheritedExclusion) {
-      exclude.textContent = '此页被范围排除（设置）';
-      exclude.addEventListener('click', () => chrome.runtime.openOptionsPage());
-      return;
-    }
-    let normalizedScope = '';
-    if (!current.excluded) {
-      try {
-        normalizedScope = GhcnMaintenance.scope(current.scope);
-      } catch (error) {
-        exclude.disabled = true;
-        showExcludeStatus(error.message);
-        return;
-      }
-    }
-    exclude.textContent = current.excluded ? '恢复当前页面翻译' : '排除当前页面';
-    exclude.addEventListener('click', async () => {
-      exclude.disabled = true;
-      showExcludeStatus('');
-      try {
-        const key = GhcnMaintenance.DATA_KEY;
-        const data = GhcnMaintenance.validateData((await chrome.storage.local.get(key))[key] || {});
-        if (current.excluded) {
-          const slash = current.scope.indexOf('/');
-          const hostname = slash >= 0 ? current.scope.slice(0, slash) : current.scope;
-          const pathname = slash >= 0 ? current.scope.slice(slash) : '/';
-          data.excluded = data.excluded.filter(rule => !GhcnMaintenance.matches(rule, { hostname, pathname }));
-        } else {
-          data.excluded.push(normalizedScope);
+  await Promise.allSettled([
+    initUpdateNotice().catch((err) => console.warn('[Popup] 更新提示初始化失败:', err)),
+    (async () => {
+      const exclude = byId('excludeCurrent');
+      const excludeStatus = byId('excludeStatus');
+      const showExcludeStatus = (message, isError = true) => {
+        if (excludeStatus) {
+          excludeStatus.textContent = message;
+          excludeStatus.hidden = !message;
+          excludeStatus.classList.toggle('is-error', Boolean(message && isError));
+        } else if (byId('status')) {
+          byId('status').textContent = message;
         }
-        await chrome.storage.local.set({ [key]: GhcnMaintenance.validateData(data) });
-        await refreshActiveGithubPage();
-        window.close();
-      } catch (error) { showExcludeStatus(error.message); exclude.disabled = false; }
-    });
-  } catch { if (exclude) exclude.disabled = true; }
+      };
+      try {
+        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        const current = tab?.id ? await chrome.tabs.sendMessage(tab.id, { type: 'ghcn-current-page' }) : null;
+        if (!current?.scope) { if (exclude) exclude.disabled = true; return; }
+        if (exclude) exclude.disabled = false;
+        if (current.inheritedExclusion) {
+          exclude.textContent = '此页被范围排除（设置）';
+          exclude.addEventListener('click', () => openTab(chrome.runtime.getURL('options/options.html#maintenance')));
+          return;
+        }
+        if (!current.excluded) {
+          try {
+            GhcnMaintenance.scope(current.scope);
+          } catch (error) {
+            exclude.disabled = true;
+            showExcludeStatus(error.message);
+            return;
+          }
+        }
+        exclude.textContent = current.excluded ? '恢复当前页面翻译' : '排除当前页面';
+        exclude.addEventListener('click', async () => {
+          exclude.disabled = true;
+          showExcludeStatus('');
+          try {
+            await GhcnMaintenance.requestUpdate({ type: 'toggleExcluded', scope: current.scope, excluded: !current.excluded });
+            await refreshActiveGithubPage();
+            window.close();
+          } catch (error) { showExcludeStatus(error.message); exclude.disabled = false; }
+        });
+      } catch { if (exclude) exclude.disabled = true; }
+    })(),
+  ]);
 }
 
 document.addEventListener('DOMContentLoaded', () => {

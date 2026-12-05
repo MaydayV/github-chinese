@@ -1,6 +1,7 @@
 'use strict';
 if (typeof importScripts === 'function') importScripts('maintenance-tools.js');
 let uiMissWriteQueue = Promise.resolve();
+let maintenanceWriteQueue = Promise.resolve();
 let lastUiMissClearedAt = 0;
 
 const HOMEPAGE_URL = 'https://maydayv.github.io/github-chinese/';
@@ -20,7 +21,9 @@ const ALLOWED_PROXY_HEADERS = new Set([
   'accept',
 ]);
 const PROXY_TIMEOUT_MS = 45000;
+const PROXY_MAX_REQUEST_BYTES = 2 * 1024 * 1024;
 const PROXY_MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
+const UI_MISS_CLEARED_AT_KEY = 'ghcn_ui_misses_cleared_at';
 const DEFAULT_SYNC_URL_SETTINGS = {
   readme_provider: 'index_translate',
   readme_deepl_api_url: 'https://api-free.deepl.com/v2/translate',
@@ -67,10 +70,7 @@ function isTrustedOptionsSender(sender) {
     ? sender.url
     : (typeof sender.origin === 'string' ? `${sender.origin}/` : '');
   const optionsPrefix = typeof chrome?.runtime?.getURL === 'function' ? chrome.runtime.getURL('options/') : '';
-  if (optionsPrefix && senderUrl.startsWith(optionsPrefix)) {
-    return true;
-  }
-  return !sender?.tab && !senderUrl;
+  return Boolean(optionsPrefix && senderUrl.startsWith(optionsPrefix));
 }
 
 function getSenderPathname(sender) {
@@ -91,6 +91,9 @@ function validateProxyUrl(rawUrl) {
   }
   const protocol = parsed.protocol.toLowerCase();
   const hostname = parsed.hostname.toLowerCase();
+  if (parsed.username || parsed.password) {
+    throw new Error('接口地址不支持内嵌账号密码，请使用请求头进行认证。');
+  }
   const isLocalHttp = protocol === 'http:' && (hostname === 'localhost' || hostname === '127.0.0.1');
   if (protocol !== 'https:' && !isLocalHttp) {
     throw new Error('仅允许请求 HTTPS 或 localhost/127.0.0.1 HTTP 接口地址。');
@@ -217,8 +220,12 @@ function changelogUrl(version) {
 }
 
 async function showUpdateBadge() {
-  await chrome.action.setBadgeBackgroundColor({ color: '#1f883d' });
-  await chrome.action.setBadgeText({ text: '新' });
+  try {
+    await chrome.action?.setBadgeBackgroundColor?.({ color: '#1f883d' });
+    await chrome.action?.setBadgeText?.({ text: '新' });
+  } catch {
+    // Firefox Android 等不支持 action badge 的环境忽略提示角标。
+  }
 }
 
 // 商店安装的插件由浏览器自动更新，这里只在更新装好之后留一条「看看改了什么」的提示，
@@ -242,6 +249,23 @@ chrome.runtime.onStartup.addListener(async () => {
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type === 'ghcn-maintenance-update') {
+    const id = chrome.runtime.id;
+    const url = String(sender?.url || '');
+    if (id && (sender?.id !== id || !['options/', 'popup/'].some(path => url.startsWith(chrome.runtime.getURL(path))))) {
+      sendResponse({ ok: false, error: '拒绝来自未受信任来源的词库修改。' });
+      return true;
+    }
+    maintenanceWriteQueue = maintenanceWriteQueue.catch(() => {}).then(async () => {
+      const key = GhcnMaintenance.DATA_KEY;
+      const stored = (await chrome.storage.local.get(key))[key] || {};
+      const next = GhcnMaintenance.applyUpdate(stored, message.operation);
+      await chrome.storage.local.set({ [key]: next });
+      return next;
+    });
+    maintenanceWriteQueue.then(data => sendResponse({ ok: true, data }), error => sendResponse({ ok: false, error: error.message }));
+    return true;
+  }
   if (message?.type === 'ghcn-ui-misses') {
     if (!isAllowedSender(sender, { optionsOnly: Boolean(message.clear) })) {
       sendResponse({ ok: false, error: 'FORBIDDEN' });
@@ -252,8 +276,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     uiMissWriteQueue = uiMissWriteQueue.catch(() => {}).then(async () => {
       if (message.clear) {
         lastUiMissClearedAt = Date.now();
-        await chrome.storage.local.set({ [GhcnMaintenance.MISS_KEY]: [] });
+        await chrome.storage.local.set({
+          [GhcnMaintenance.MISS_KEY]: [],
+          [UI_MISS_CLEARED_AT_KEY]: lastUiMissClearedAt,
+        });
       } else {
+        if (!lastUiMissClearedAt) {
+          const persisted = await chrome.storage.local.get({ [UI_MISS_CLEARED_AT_KEY]: 0 });
+          lastUiMissClearedAt = Math.max(0, Number(persisted[UI_MISS_CLEARED_AT_KEY]) || 0);
+        }
         if (capturedAt > 0 && capturedAt < lastUiMissClearedAt) return;
         const enabled = await chrome.storage.sync.get({ collect_ui_misses: false });
         if (!enabled.collect_ui_misses) return;
@@ -344,10 +375,25 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         timeoutId = setTimeout(() => controller.abort(), PROXY_TIMEOUT_MS);
       }
 
+      const bodyText = typeof payload.body === 'string' ? payload.body : undefined;
+      if (bodyText !== undefined) {
+        const reqBytes = typeof TextEncoder === 'function' ? new TextEncoder().encode(bodyText).byteLength : bodyText.length * 2;
+        if (reqBytes > PROXY_MAX_REQUEST_BYTES) {
+          sendResponse({
+            ok: false,
+            status: 413,
+            statusText: 'PAYLOAD_TOO_LARGE',
+            body: '',
+            error: '请求体体积过大，已中止发送。',
+          });
+          return;
+        }
+      }
+
       const fetchOptions = {
         method: 'POST',
         headers,
-        body: typeof payload.body === 'string' ? payload.body : undefined,
+        body: bodyText,
         credentials: 'omit',
         redirect: 'error',
       };
@@ -360,6 +406,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         status: response.status,
         statusText: response.statusText,
         body: text,
+        retryAfter: response.headers?.get?.('retry-after') || '',
         userMessage: getProxyHtmlErrorMessage({
           url: parsed.href,
           status: response.status,

@@ -37,7 +37,7 @@
     async function loadMaintenanceSettings() {
         try {
             const raw = await chrome.storage.local.get(GhcnMaintenance.DATA_KEY);
-            maintenanceData = GhcnMaintenance.validateData(raw[GhcnMaintenance.DATA_KEY] || {});
+            maintenanceData = GhcnMaintenance.storedData(raw[GhcnMaintenance.DATA_KEY] || {});
         }
         catch (error) {
             const isInvalidated = typeof isExtensionContextInvalidatedError === 'function'
@@ -244,8 +244,10 @@
     }
 
     function sanitizeChineseReadme(article, base) {
-        const copy = document.importNode(article, true);
-        copy.querySelectorAll('script,style,iframe,object,embed,form,input,textarea,button,link,meta,base,svg,math,template,turbo-frame,turbo-stream').forEach(node => node.remove());
+        // 先在惰性文档上下文内完成净化与 URL 改写，最后再 importNode 进活文档，
+        // 避免自定义元素构造器或相对路径资源在清理前被提前触发。
+        const copy = typeof article.cloneNode === 'function' ? article.cloneNode(true) : article;
+        copy.querySelectorAll('script,style,iframe,object,embed,form,input,textarea,button,link,meta,base,svg,math,template,turbo-frame,turbo-stream,include-fragment').forEach(node => node.remove());
         const usedIds = new Set();
         const idMap = new Map();
         const assignSafeId = (rawId) => {
@@ -354,78 +356,99 @@
         }
         copy.dataset.ghcnChineseReadme = 'true';
         copy.setAttribute('translate', 'no');
-        return copy;
+        return document.importNode(copy, true);
     }
 
     async function preferChineseReadme() {
         const root = getReadmeRootElement();
-        const currentDocUrl = getDocumentUrlWithoutHash();
-        if (chineseReadme.state && (chineseReadme.state.root !== root || chineseReadme.state.pageUrl !== currentDocUrl || !FeatureSet.prefer_chinese_readme || !FeatureSet.enable_extension)) {
+        const pageUrl = getDocumentUrlWithoutHash();
+        if (chineseReadme.state && (chineseReadme.state.root !== root || chineseReadme.state.pageUrl !== pageUrl || !FeatureSet.prefer_chinese_readme || !FeatureSet.enable_extension)) {
             restoreChineseReadme();
         }
-        if (!root || !FeatureSet.enable_extension || !FeatureSet.prefer_chinese_readme || !isReadmePage() || chineseReadme.bypass.get(root) === currentDocUrl) return false;
+        if (!root || !FeatureSet.enable_extension || !FeatureSet.prefer_chinese_readme || !isReadmePage() || chineseReadme.bypass.get(root) === pageUrl) return false;
         // 等 React 完成 hydration 再挂载；返回 true 暂缓 API，避免回退链路提前改 DOM。
         if (root.closest('react-app:not(.loaded), react-partial:not(.loaded)')) return true;
-        if (chineseReadme.state?.root === root && chineseReadme.state?.pageUrl === currentDocUrl) return true;
+        if (chineseReadme.state?.root === root && chineseReadme.state?.pageUrl === pageUrl) return true;
         const candidates = findChineseReadmeCandidates(root)
             .filter(candidate => Date.now() - (chineseReadme.failures.get(candidate) || 0) >= 300000);
         if (!candidates.length) return false;
         if (chineseReadme.pending) {
-            if (chineseReadme.pending.pageUrl === currentDocUrl && chineseReadme.pending.root === root && candidates.includes(chineseReadme.pending.url)) {
+            if (chineseReadme.pending.pageUrl === pageUrl && chineseReadme.pending.root === root) {
                 await chineseReadme.pending.promise;
-                if (!root.isConnected || currentDocUrl !== getDocumentUrlWithoutHash() || !FeatureSet.enable_extension || !FeatureSet.prefer_chinese_readme) {
+                if (!root.isConnected || pageUrl !== getDocumentUrlWithoutHash() || !FeatureSet.enable_extension || !FeatureSet.prefer_chinese_readme) {
                     return false;
                 }
-                if (chineseReadme.state?.root === root && chineseReadme.state?.pageUrl === currentDocUrl) {
+                if (chineseReadme.state?.root === root && chineseReadme.state?.pageUrl === pageUrl) {
                     return true;
                 }
                 if (root.closest('react-app:not(.loaded), react-partial:not(.loaded)')) {
                     return true;
                 }
-            } else {
-                chineseReadme.pending.controller.abort();
+                return false;
             }
+            chineseReadme.pending.controller.abort();
         }
         const remainingCandidates = candidates.filter(candidate => Date.now() - (chineseReadme.failures.get(candidate) || 0) >= 300000);
-        for (const url of remainingCandidates) {
-            const pageUrl = getDocumentUrlWithoutHash();
-            if (!root.isConnected || pageUrl !== currentDocUrl || !FeatureSet.enable_extension || !FeatureSet.prefer_chinese_readme) return false;
-            const controller = new AbortController();
-            const task = { url, pageUrl, root, controller, promise: null };
-            task.promise = (async () => {
+        if (!remainingCandidates.length) return false;
+
+        const controller = new AbortController();
+        const task = { pageUrl, root, controller, promise: null };
+        task.promise = (async () => {
+            for (const url of remainingCandidates) {
+                if (!root.isConnected || pageUrl !== getDocumentUrlWithoutHash() || !FeatureSet.enable_extension || !FeatureSet.prefer_chinese_readme) {
+                    return false;
+                }
                 let timedOut = false;
                 try {
                     let cachedEntry = chineseReadme.cache.get(url);
                     if (typeof cachedEntry === 'string') {
                         cachedEntry = { html: cachedEntry, baseUrl: url };
                     }
-                    let fetchedEntry = null;
-                    if (!cachedEntry) {
+                    let article = null;
+                    let baseUrl = url;
+                    if (cachedEntry && typeof cachedEntry.html === 'string') {
+                        const parsed = new DOMParser().parseFromString(cachedEntry.html, 'text/html');
+                        article = parsed.querySelector('article.markdown-body, [data-testid="readme"] .markdown-body') || parsed.body.firstElementChild;
+                        baseUrl = cachedEntry.baseUrl || url;
+                    } else {
                         const timeout = window.setTimeout(() => { timedOut = true; controller.abort(); }, 12000);
                         try {
                             const response = await fetch(url, { credentials: 'same-origin', signal: controller.signal });
-                            if (!response.ok || new URL(response.url || url).origin !== window.location.origin) return { ok: false, failed: true, aborted: false };
+                            if (!response.ok || new URL(response.url || url).origin !== window.location.origin) {
+                                markCandidateFailure(url);
+                                continue;
+                            }
                             const html = await response.text();
-                            if (html.length > 2000000) return { ok: false, failed: true, aborted: false };
-                            fetchedEntry = { html, baseUrl: response.url || url };
+                            if (html.length > 2000000) {
+                                markCandidateFailure(url);
+                                continue;
+                            }
+                            const resolvedUrl = response.url || url;
+                            const parsed = new DOMParser().parseFromString(html, 'text/html');
+                            article = parsed.querySelector('article.markdown-body, [data-testid="readme"] .markdown-body');
+                            baseUrl = resolvedUrl;
+                            if (article && /[\u4e00-\u9fff]/.test(article.textContent)) {
+                                if (chineseReadme.cache.size >= 10) chineseReadme.cache.delete(chineseReadme.cache.keys().next().value);
+                                chineseReadme.cache.set(url, {
+                                    html: typeof article.outerHTML === 'string' ? article.outerHTML : html,
+                                    baseUrl: resolvedUrl,
+                                });
+                            }
                         } finally { window.clearTimeout(timeout); }
                     }
-                    const entry = cachedEntry || fetchedEntry;
                     if (!root.isConnected || pageUrl !== getDocumentUrlWithoutHash() || !FeatureSet.enable_extension || !FeatureSet.prefer_chinese_readme) {
-                        return { ok: false, failed: false, aborted: true };
+                        return false;
                     }
-                    const parsed = new DOMParser().parseFromString(entry.html, 'text/html');
-                    const article = parsed.querySelector('article.markdown-body, [data-testid="readme"] .markdown-body');
-                    if (!article || !/[\u4e00-\u9fff]/.test(article.textContent)) return { ok: false, failed: true, aborted: false };
-                    if (fetchedEntry) {
-                        if (chineseReadme.cache.size >= 10) chineseReadme.cache.delete(chineseReadme.cache.keys().next().value);
-                        chineseReadme.cache.set(url, fetchedEntry);
+                    if (!article || !/[\u4e00-\u9fff]/.test(article.textContent)) {
+                        markCandidateFailure(url);
+                        continue;
                     }
-                    const copy = sanitizeChineseReadme(article, entry.baseUrl || url);
+                    const copy = sanitizeChineseReadme(article, baseUrl);
                     if (!root.isConnected || pageUrl !== getDocumentUrlWithoutHash() || !FeatureSet.enable_extension || !FeatureSet.prefer_chinese_readme) {
-                        return { ok: false, failed: false, aborted: true };
+                        return false;
                     }
-                    if (root.closest('react-app:not(.loaded), react-partial:not(.loaded)')) return { ok: true, failed: false, aborted: false };
+                    if (root.closest('react-app:not(.loaded), react-partial:not(.loaded)')) return true;
+                    if (chineseReadme.state?.root === root && chineseReadme.state?.pageUrl === pageUrl) return true;
                     if (typeof getReadmeElementState === 'function' && typeof restoreReadmeTranslation === 'function') {
                         const apiState = getReadmeElementState(root);
                         if (apiState?.translatedHash || (apiState?.originalHtml && root.innerHTML !== apiState.originalHtml)) {
@@ -454,26 +477,23 @@
                         root.before(controls, copy); root.hidden = true;
                         chineseReadme.state = { root, hidden, copy, controls, pageUrl };
                     });
-                    return { ok: true, failed: false, aborted: false };
+                    return true;
                 } catch (error) {
-                    if (controller.signal.aborted && !timedOut) return { ok: false, failed: false, aborted: true };
+                    if (controller.signal.aborted && !timedOut) return false;
                     console.info('[中文 README] 获取失败，回退原有流程：', error.message);
-                    return { ok: false, failed: true, aborted: false };
+                    markCandidateFailure(url);
                 }
-            })();
-            chineseReadme.pending = task;
-            try {
-                const result = await task.promise;
-                if (result.failed) {
-                    if (chineseReadme.failures.size >= 20) chineseReadme.failures.clear();
-                    chineseReadme.failures.set(url, Date.now());
-                    continue;
-                }
-                if (result.aborted) return false;
-                if (result.ok) return true;
-            } finally {
-                if (chineseReadme.pending === task) chineseReadme.pending = null;
             }
+            return false;
+        })();
+        function markCandidateFailure(failedUrl) {
+            if (chineseReadme.failures.size >= 20) chineseReadme.failures.clear();
+            chineseReadme.failures.set(failedUrl, Date.now());
         }
-        return false;
+        chineseReadme.pending = task;
+        try {
+            return await task.promise;
+        } finally {
+            if (chineseReadme.pending === task) chineseReadme.pending = null;
+        }
     }

@@ -8,60 +8,17 @@
         if (!element) return false;
 
         const quickSearchSelector = '#search-suggestions-dialog, [aria-label="Quick search"], [aria-label="Search suggestions"]';
-        const portalRoot = element.closest?.('#__primerPortalRoot__');
         if (element.closest?.(quickSearchSelector)) {
             return true;
         }
-        if (!portalRoot) {
-            if (element.id === '__primerPortalRoot__' || element.contains?.(document.querySelector?.('#search-suggestions-dialog'))) {
-                return Boolean(element.querySelector?.(quickSearchSelector));
-            }
-            return false;
+        const portalRoot = element.closest?.('#__primerPortalRoot__');
+        if (portalRoot) {
+            return true;
         }
-
-        const portal = element.closest?.('[data-component="Portal"]')
-            || element.querySelector?.('[data-component="Portal"]')
-            || portalRoot;
-        if (portal.matches?.(quickSearchSelector)
-            || portal.querySelector?.(quickSearchSelector)) return true;
-
-        const referenceAttributes = ['aria-labelledby', 'aria-describedby', 'aria-controls', 'aria-owns'];
-        const referenceElements = [
-            portal,
-            ...portal.querySelectorAll?.(
-                referenceAttributes.map(attribute => `[${attribute}]`).join(', ')
-            ) || [],
-        ];
-
-        for (const referenceElement of referenceElements) {
-            for (const attribute of referenceAttributes) {
-                const ids = referenceElement.getAttribute?.(attribute)?.split(/\s+/) || [];
-                if (ids.some(id => document.getElementById(id)?.closest?.('header.GlobalNav'))) {
-                    return true;
-                }
-            }
+        if (element.id === '__primerPortalRoot__') {
+            return Boolean(element.firstElementChild || element.querySelector?.('*'));
         }
-
-        const portalIds = new Set([
-            portal.id,
-            ...Array.from(portal.querySelectorAll?.('[id]') || [], item => item.id),
-        ].filter(Boolean));
-        if (portalIds.size) {
-            const headerReferences = document.querySelectorAll(
-                'header.GlobalNav [aria-describedby], header.GlobalNav [aria-controls], header.GlobalNav [aria-owns]'
-            );
-            for (const headerReference of headerReferences) {
-                for (const attribute of ['aria-describedby', 'aria-controls', 'aria-owns']) {
-                    const ids = headerReference.getAttribute(attribute)?.split(/\s+/) || [];
-                    if (ids.some(id => portalIds.has(id))) return true;
-                }
-            }
-        }
-
-        const hasControlledSurface = portal.matches?.('[role="menu"], [role="dialog"], [role="tooltip"]')
-            || portal.querySelector?.('[role="menu"], [role="dialog"], [role="tooltip"]');
-        return !!hasControlledSurface
-            && !!document.activeElement?.closest?.('header.GlobalNav, qbsearch-input');
+        return false;
     }
 
     function setupReactGlobalNavTranslation() {
@@ -71,14 +28,25 @@
         const dataContentLabelSelector = 'header.GlobalNav [data-component="text"][data-content]';
         const portalSurfaceSelector = [
             '#__primerPortalRoot__ [role="menu"]',
+            '#__primerPortalRoot__ [role="listbox"]',
             '#__primerPortalRoot__ [role="dialog"]',
+            '#__primerPortalRoot__ dialog',
             '#__primerPortalRoot__ [role="tooltip"]',
+            '#__primerPortalRoot__ [data-component="Portal"]',
+            '#__primerPortalRoot__ > *',
             '#search-suggestions-dialog',
             '[aria-label="Quick search"]',
             '[aria-label="Search suggestions"]',
         ].join(', ');
         const searchSurfaceSelector = 'qbsearch-input';
         const searchModuleSelector = 'header.GlobalNav [class*="Search-module__"]';
+        const quickSearchSurfaceSelector = [
+            '#search-suggestions-dialog',
+            '[aria-label="Quick search"]',
+            '[aria-label="Search suggestions"]',
+            searchSurfaceSelector,
+            '[data-testid="quick-search-input-overlay"]',
+        ].join(', ');
         const unsafeTextSelector = [
             'textarea',
             '[contenteditable=""]',
@@ -93,11 +61,17 @@
             'img',
             'canvas',
             'video',
+            '#qb-input-query',
+            '.QueryBuilder-StyledInputContainer',
+            '.styled-input-content',
+            '[data-testid="quick-search-input-overlay"]',
+            'span.ActionListItem-descriptionWrap',
+            'a[data-hovercard-type="user"]',
+            'a.user-mention',
         ].join(', ');
-        const searchSelector = `${searchModuleSelector}, ${searchSurfaceSelector}, #__primerPortalRoot__ [role="dialog"]`;
         const translatableAttributeNames = ['title', 'aria-label', 'data-visible-text', 'placeholder'];
-        const reactGlobalNavIdleMs = 700;
-        const reactGlobalNavRetryMs = 400;
+        const reactGlobalNavIdleMs = 250;
+        const reactGlobalNavRetryMs = 250;
         const maxHeaderRetryCount = 4;
         let timer = null;
         let headerObserver = null;
@@ -114,8 +88,8 @@
 
         function isReactGlobalNavSearchActive() {
             const active = document.activeElement;
-            return !!active?.closest?.(searchSelector)
-                || !!document.querySelector('#__primerPortalRoot__ [role="dialog"]');
+            return !!active?.closest?.(`${searchModuleSelector}, ${quickSearchSurfaceSelector}`)
+                || !!document.querySelector('#search-suggestions-dialog, #__primerPortalRoot__ [aria-label="Quick search"], #__primerPortalRoot__ [aria-label="Search suggestions"]');
         }
 
         function isReactGlobalNavSurfaceIdle(surfaceType = 'header') {
@@ -150,6 +124,17 @@
         }
 
         function findStaticGlobalNavLabel(source) {
+            const locale = I18N[CONFIG.LANG];
+            const pageDict = typeof pageConfig !== 'undefined' ? pageConfig?.staticDict : null;
+            if (pageDict && Object.hasOwn(pageDict, source)) {
+                const val = pageDict[source];
+                if (typeof val === 'string' && val && val !== source) return val;
+            }
+            const publicDict = locale?.public?.static;
+            if (publicDict && Object.hasOwn(publicDict, source)) {
+                const val = publicDict[source];
+                if (typeof val === 'string' && val && val !== source) return val;
+            }
             return getGlobalNavStaticIndex().get(source) || null;
         }
 
@@ -408,14 +393,17 @@
         }
 
         function isReactGlobalNavSearchPortal(surface) {
-            return surface.matches?.('[role="dialog"]')
-                || !!surface.querySelector?.('#search-suggestions-dialog, qbsearch-input, [role="dialog"]');
+            return surface.matches?.(quickSearchSurfaceSelector)
+                || !!surface.querySelector?.(`${quickSearchSurfaceSelector}, #qb-input-query`);
         }
 
         function translateReactGlobalNavPortals() {
-            const surfaces = Array.from(document.querySelectorAll(portalSurfaceSelector))
+            const rawSurfaces = Array.from(document.querySelectorAll(portalSurfaceSelector))
                 .filter(isReactGlobalNavPortalNode);
-            if (!surfaces.length) return true;
+            if (!rawSurfaces.length) return true;
+
+            const surfaces = rawSurfaces.filter(surface =>
+                !rawSurfaces.some(other => other !== surface && other.contains?.(surface)));
 
             let searchPortalPending = false;
             isApplyingNavTranslation = true;
@@ -485,14 +473,18 @@
             });
         }
 
+        let navSeriesTimers = [];
         function scheduleReactGlobalNavSeries() {
             headerRetryCount = 0;
-            [800, 1600, 3000].forEach(delay => {
-                window.setTimeout(() => translateReactGlobalNavLabels({ requireSettledHeader: true }), delay);
+            navSeriesTimers.forEach(id => window.clearTimeout(id));
+            navSeriesTimers = [];
+            [150, 500, 1200].forEach(delay => {
+                navSeriesTimers.push(window.setTimeout(() => translateReactGlobalNavLabels({ requireSettledHeader: true }), delay));
             });
         }
 
         scheduleReactGlobalNavRefresh = scheduleReactGlobalNavSeries;
+        scheduleReactGlobalNavPortals = translateReactGlobalNavPortalsSoon;
 
         function recordReactGlobalNavMutation(surface) {
             if (surface?.id === '__primerPortalRoot__' || surface?.closest?.('#__primerPortalRoot__')) {
@@ -545,11 +537,13 @@
         }
 
         window.addEventListener('turbo:load', scheduleReactGlobalNavSeries);
-        window.addEventListener('urlchange', scheduleReactGlobalNavSeries);
         ['click', 'focusin', 'focusout', 'pointerover'].forEach(eventName => {
             document.addEventListener(eventName, event => {
-                if (eventName === 'pointerover'
-                    && !event.target?.closest?.('header.GlobalNav, #__primerPortalRoot__')) {
+                if (!FeatureSet.enable_extension) return;
+                const navSurfaceSelector = eventName === 'pointerover'
+                    ? 'header.GlobalNav, header.AppHeader, #__primerPortalRoot__'
+                    : 'header, button, [role="button"], [aria-haspopup], [aria-expanded], [aria-controls], #__primerPortalRoot__, textarea';
+                if (!event.target?.closest?.(navSurfaceSelector)) {
                     return;
                 }
                 headerRetryCount = 0;
@@ -739,9 +733,10 @@
         if (!text) return false; // 当 text 为空时，退出函数
         if (maintenanceData.entries.length && hasCustomWrite(el, field, text)) return false;
 
-        const translatedText = transText(text); // 翻译后的文本
+        const meta = { isCustom: false };
+        const translatedText = transText(text, meta); // 翻译后的文本
         if (translatedText) {
-            if (GhcnMaintenance.lookup(maintenanceData.entries, text.trim().replace(/[\xa0\s]+/g, ' '), window.location)) rememberCustomWrite(el, field, translatedText);
+            if (meta.isCustom) rememberCustomWrite(el, field, translatedText);
             el[field] = translatedText; // 替换翻译后的内容
         } else {
             const element = el.nodeType === Node.TEXT_NODE ? el.parentElement : el;
@@ -755,15 +750,22 @@
      * @param {string} text - 需要翻译的文本内容。
      * @returns {string|boolean} 翻译后的文本内容，如果没有找到对应的翻译，那么返回 false。
      */
-    function transText(text) {
+    function transText(text, meta = null) {
         const trimmedText = text.trim(); // 去除首尾空格
         if (!trimmedText) return false;
         const cleanedText = trimmedText.replace(/\xa0|[\s]+/g, ' '); // 去除多余空白字符（包括 &nbsp; 空格 换行符）
 
-        if (typeof GhcnMaintenance !== 'undefined' && typeof maintenanceData !== 'undefined') {
+        let hasCustomEntries = false;
+        if (typeof GhcnMaintenance !== 'undefined' && typeof maintenanceData !== 'undefined' && maintenanceData.entries?.length) {
+            hasCustomEntries = true;
             const customTranslation = GhcnMaintenance.lookup(maintenanceData.entries, cleanedText, window.location);
-            if (customTranslation && customTranslation !== cleanedText) {
-                return text.replace(trimmedText, () => customTranslation);
+            if (customTranslation) {
+                if (customTranslation !== cleanedText) {
+                    if (meta) meta.isCustom = true;
+                    return text.replace(trimmedText, () => customTranslation);
+                }
+                // 自定义译文与原文一致，显式保留原文，不再回退内置词库
+                return false;
             }
         }
 
@@ -775,7 +777,7 @@
         if (shouldSkip(text)) return false;
 
         // 尝试获取翻译结果
-        const translatedText = fetchTranslatedText(cleanedText);
+        const translatedText = fetchTranslatedText(cleanedText, hasCustomEntries);
 
         // 如果找到翻译并且不与清理后的文本相同，则返回替换后的结果
         if (translatedText && translatedText !== cleanedText) {
@@ -790,9 +792,11 @@
      * @param {string} text - 需要翻译的文本内容。
      * @returns {string|boolean} 翻译后的文本内容，如果没有找到对应的翻译，那么返回 false。
      */
-    function fetchTranslatedText(text) {
-        const custom = GhcnMaintenance.lookup(maintenanceData.entries, text, window.location);
-        if (custom) return custom;
+    function fetchTranslatedText(text, customAlreadyChecked = false) {
+        if (!customAlreadyChecked && typeof GhcnMaintenance !== 'undefined' && typeof maintenanceData !== 'undefined' && maintenanceData.entries?.length) {
+            const custom = GhcnMaintenance.lookup(maintenanceData.entries, text, window.location);
+            if (custom) return custom;
+        }
         const cachedText = pageConfig.textCache.get(text);
         if (cachedText !== undefined) return cachedText;
 

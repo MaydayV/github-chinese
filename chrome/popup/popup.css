@@ -1,21 +1,53 @@
 :root {
-  color-scheme: light;
+  color-scheme: light dark;
   --bg: #f4f8ff;
+  --bg-glow: #e3edff;
+  --bg-top: #fbfdff;
   --title: #0f172a;
   --desc: #334155;
-  --note: #94a3b8;
+  --note: #475569;
   --on: #20bf55;
   --off: #c0392b;
+  --btn-bg: linear-gradient(135deg, #dbeafe, #bfdbfe);
+  --btn-fg: #0f172a;
+  --btn-disabled-bg: #e2e8f0;
+  --btn-disabled-fg: #475569;
+  --notice-bg: linear-gradient(135deg, #ecfdf3, #dcfce7);
+  --notice-border: #bbe5c8;
+  --notice-fg: #14532d;
+  --notice-close: #2f6b47;
+  --focus: #2563eb;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f172a;
+    --bg-glow: #172554;
+    --bg-top: #111c33;
+    --title: #f1f5f9;
+    --desc: #cbd5e1;
+    --note: #94a3b8;
+    --btn-bg: linear-gradient(135deg, #1e3a5f, #1d4ed8);
+    --btn-fg: #f8fafc;
+    --btn-disabled-bg: #1e293b;
+    --btn-disabled-fg: #94a3b8;
+    --notice-bg: linear-gradient(135deg, #062c1c, #0a3b25);
+    --notice-border: #1b653d;
+    --notice-fg: #d1fae5;
+    --notice-close: #86efac;
+    --focus: #60a5fa;
+  }
 }
 
 body {
   margin: 0;
-  min-width: 320px;
+  width: 320px;
+  max-width: 320px;
   font: 14px/1.5 "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
   color: var(--title);
   background:
-    radial-gradient(130% 130% at 20% 0%, #e3edff 0%, transparent 60%),
-    linear-gradient(160deg, #fbfdff 0%, var(--bg) 100%);
+    radial-gradient(130% 130% at 20% 0%, var(--bg-glow) 0%, transparent 60%),
+    linear-gradient(160deg, var(--bg-top) 0%, var(--bg) 100%);
 }
 
 .panel {
@@ -40,6 +72,7 @@ h1 {
 }
 
 .power-wrap {
+  position: relative;
   display: grid;
   place-items: center;
   margin: 2px 0 10px;
@@ -100,6 +133,11 @@ h1 {
     0 10px 22px rgba(32, 191, 85, 0.38);
 }
 
+.power-input:focus-visible + .power-button {
+  outline: 3px solid var(--focus);
+  outline-offset: 4px;
+}
+
 .status {
   margin: 2px 0 0;
   min-height: 22px;
@@ -115,6 +153,16 @@ h1 {
   color: #b91c1c;
 }
 
+@media (prefers-color-scheme: dark) {
+  .status.is-on {
+    color: #4ade80;
+  }
+
+  .status.is-off {
+    color: #f87171;
+  }
+}
+
 .usage-note {
   margin: 2px 0 0;
   color: var(--note);
@@ -122,6 +170,18 @@ h1 {
   line-height: 1.45;
   align-self: center;
   text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.usage-note.is-error {
+  color: #b91c1c;
+  font-weight: 600;
+}
+
+@media (prefers-color-scheme: dark) {
+  .usage-note.is-error {
+    color: #f87171;
+  }
 }
 
 .options-btn {
@@ -131,22 +191,27 @@ h1 {
   border-radius: 10px;
   padding: 9px 10px;
   cursor: pointer;
-  color: #0f172a;
+  color: var(--btn-fg);
+  font: inherit;
   font-weight: 600;
-  background: linear-gradient(135deg, #dbeafe, #bfdbfe);
+  background: var(--btn-bg);
   box-shadow: 0 6px 16px rgba(59, 130, 246, 0.18);
 }
 
 .options-btn:hover:not(:disabled) {
-  filter: brightness(0.98);
+  filter: brightness(0.96);
+}
+
+.options-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 
 .options-btn:disabled {
   cursor: not-allowed;
-  opacity: 0.5;
   box-shadow: none;
-  color: #64748b;
-  background: #e2e8f0;
+  color: var(--btn-disabled-fg);
+  background: var(--btn-disabled-bg);
 }
 
 .update-notice[hidden] {
@@ -159,9 +224,9 @@ h1 {
   gap: 2px;
   width: 100%;
   margin-bottom: 12px;
-  border: 1px solid #bbe5c8;
+  border: 1px solid var(--notice-border);
   border-radius: 10px;
-  background: linear-gradient(135deg, #ecfdf3, #dcfce7);
+  background: var(--notice-bg);
   overflow: hidden;
 }
 
@@ -174,7 +239,7 @@ h1 {
   border: 0;
   padding: 8px 10px;
   cursor: pointer;
-  color: #14532d;
+  color: var(--notice-fg);
   font: inherit;
   font-size: 12.5px;
   font-weight: 600;
@@ -183,7 +248,13 @@ h1 {
 }
 
 .update-notice-main:hover {
-  background: rgba(255, 255, 255, 0.55);
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.update-notice-main:focus-visible,
+.update-notice-close:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 
 .update-dot {
@@ -199,13 +270,13 @@ h1 {
   width: 28px;
   border: 0;
   cursor: pointer;
-  color: #3f7d58;
+  color: var(--notice-close);
   font-size: 16px;
   line-height: 1;
   background: transparent;
 }
 
 .update-notice-close:hover {
-  color: #14532d;
-  background: rgba(255, 255, 255, 0.55);
+  color: var(--notice-fg);
+  background: rgba(255, 255, 255, 0.25);
 }

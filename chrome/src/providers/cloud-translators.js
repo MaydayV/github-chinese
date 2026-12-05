@@ -164,8 +164,7 @@
 
     function parseOpenAiArray(rawText, expectedLength) {
         let text = normalizeTranslationText(rawText);
-        text = stripOpenAiReasoningBlocks(text);
-        text = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+        text = stripOpenAiReasoningBlocks(text).trim();
 
         if (!text || isObjectObjectArtifact(text)) {
             throw createRecoverableTranslationError('OpenAI 兼容接口返回内容无效。');
@@ -175,16 +174,32 @@
         try {
             parsed = JSON.parse(text);
         } catch {
-            const start = text.indexOf('[');
-            const end = text.lastIndexOf(']');
-            if (start !== -1 && end !== -1 && end > start) {
+            const fencedMatch = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+            const fencedBody = fencedMatch ? fencedMatch[1].trim() : '';
+            if (fencedBody) {
                 try {
-                    parsed = JSON.parse(text.slice(start, end + 1));
+                    parsed = JSON.parse(fencedBody);
                 } catch {
-                    throw createRecoverableTranslationError('OpenAI 兼容接口返回内容不是合法 JSON 数组。');
+                    parsed = undefined;
                 }
-            } else {
-                throw createRecoverableTranslationError('OpenAI 兼容接口返回内容不是合法 JSON 数组。');
+            }
+            if (parsed === undefined) {
+                const unfenced = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+                try {
+                    parsed = JSON.parse(unfenced);
+                } catch {
+                    const start = unfenced.indexOf('[');
+                    const end = unfenced.lastIndexOf(']');
+                    if (start !== -1 && end !== -1 && end > start) {
+                        try {
+                            parsed = JSON.parse(unfenced.slice(start, end + 1));
+                        } catch {
+                            throw createRecoverableTranslationError('OpenAI 兼容接口返回内容不是合法 JSON 数组。');
+                        }
+                    } else {
+                        throw createRecoverableTranslationError('OpenAI 兼容接口返回内容不是合法 JSON 数组。');
+                    }
+                }
             }
         }
 
@@ -216,7 +231,10 @@
     }
 
     function stripOpenAiReasoningBlocks(text) {
-        return String(text || '').replace(/^(?:\s*<think>[\s\S]*?<\/think>)+/i, '').trim();
+        return String(text || '')
+            .replace(/<think>[\s\S]*?<\/think>/gi, '')
+            .replace(/<(?:thought|reasoning)>[\s\S]*?<\/(?:thought|reasoning)>/gi, '')
+            .trim();
     }
 
     function sendProxyMessageOnce(request) {
@@ -267,11 +285,18 @@
             throw new Error('翻译请求失败：后台未返回响应。');
         }
 
-        const { ok, status, statusText, body, error, userMessage } = response;
-        if (userMessage) throw new Error(userMessage);
+        const { ok, status, statusText, body, error, userMessage, retryAfter } = response;
+        if (userMessage) {
+            const htmlErr = new Error(userMessage);
+            htmlErr.status = status;
+            throw htmlErr;
+        }
         if (!ok) {
             const details = body ? truncateText(body, 200) : (error || 'unknown error');
-            throw new Error(`翻译请求失败 (${status} ${statusText}): ${details}`);
+            const httpErr = new Error(`翻译请求失败 (${status} ${statusText}): ${details}`);
+            httpErr.status = status;
+            if (retryAfter) httpErr.retryAfter = retryAfter;
+            throw httpErr;
         }
 
         if (!body) return null;
@@ -289,33 +314,47 @@
     }
 
     function isKimiEndpoint(url) {
-        return getProviderHost(url) === 'api.moonshot.ai';
+        const host = getProviderHost(url);
+        return host === 'api.moonshot.ai' || host === 'api.moonshot.cn';
     }
 
     function isZhipuEndpoint(url) {
         return getProviderHost(url) === 'open.bigmodel.cn';
     }
 
+    function isVolcengineEndpoint(url) {
+        return /^ark\.[^.]+\.volces\.com$/i.test(getProviderHost(url));
+    }
+
     function applyOpenAiCompatibleRequestOptions(payload, providerConfig) {
         if (!payload) return payload;
 
+        const provider = String(providerConfig?.provider || '').trim().toLowerCase();
+        const modelName = String(providerConfig?.model || payload?.model || '').trim();
+        if (/^(?:o1|o3|o4|gpt-5)(?:[-_.]|$)/i.test(modelName) && Object.hasOwn(payload, 'temperature')) {
+            delete payload.temperature;
+        }
+
         // 兼容官方端点、本地桥接及使用原模型名的中转接口。
-        const isIndexTranslate = providerConfig?.provider === 'index_translate'
+        const isIndexTranslate = provider === 'index_translate'
             || getProviderHost(providerConfig?.url) === 'index-translate.bilibili.com'
-            || /(?:^|\/)Index-Translate(?:-|$)/i.test(String(providerConfig?.model || '').trim());
+            || /(?:^|\/)Index-Translate(?:-|$)/i.test(modelName);
         if (isIndexTranslate) {
             payload.stream = false;
             payload.chat_template_kwargs = { ...payload.chat_template_kwargs, enable_thinking: false };
-        } else if (isDeepSeekEndpoint(providerConfig?.url) || isKimiEndpoint(providerConfig?.url)) {
+        } else if (provider === 'deepseek' || provider === 'kimi' || isDeepSeekEndpoint(providerConfig?.url) || isKimiEndpoint(providerConfig?.url)) {
             payload.stream = false;
             payload.thinking = { type: 'disabled' };
-        } else if (isQwenEndpoint(providerConfig?.url)) {
+        } else if (provider === 'volcengine' || isVolcengineEndpoint(providerConfig?.url)) {
+            payload.stream = false;
+            payload.thinking = { type: 'disabled' };
+        } else if (provider === 'qwen' || isQwenEndpoint(providerConfig?.url)) {
             payload.stream = false;
             payload.enable_thinking = false;
-        } else if (isMiniMaxEndpoint(providerConfig?.url)) {
+        } else if (provider === 'minimax' || isMiniMaxEndpoint(providerConfig?.url)) {
             payload.stream = false;
             payload.reasoning_split = true;
-        } else if (isZhipuEndpoint(providerConfig?.url)) {
+        } else if (provider === 'zhipu' || isZhipuEndpoint(providerConfig?.url)) {
             payload.stream = false;
             payload.thinking = { type: 'disabled' };
             payload.do_sample = false;

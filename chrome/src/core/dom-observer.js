@@ -30,7 +30,9 @@
     chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         if (message?.type === 'ghcn-current-page') {
             const scope = window.location.hostname + window.location.pathname;
-            sendResponse({ scope, excluded: isPageExcluded(), inheritedExclusion: maintenanceData.excluded.some(rule => rule !== scope && GhcnMaintenance.matches(rule, window.location)) });
+            let canonicalScope = scope;
+            try { canonicalScope = GhcnMaintenance.scope(scope); } catch { /* 弹窗会显示无效范围提示。 */ }
+            sendResponse({ scope, excluded: isPageExcluded(), inheritedExclusion: maintenanceData.excluded.some(rule => rule !== canonicalScope && GhcnMaintenance.matches(rule, window.location)) });
             return false;
         }
         if (message?.type === 'refresh-page') {
@@ -39,8 +41,10 @@
     });
 
     async function loadFeatureSet() {
-        await loadMaintenanceSettings();
-        const result = await chrome.storage.sync.get(STORAGE_DEFAULTS);
+        const [, result] = await Promise.all([
+            loadMaintenanceSettings(),
+            chrome.storage.sync.get(STORAGE_DEFAULTS),
+        ]);
         Object.assign(FeatureSet, result);
     }
 
@@ -76,6 +80,7 @@
      * 输给随后的 React reconcile。因此在 turbo:load 后做短延迟全量扫描。
      */
     let turboPageTimers = [];
+    let lastTurboImmediateAt = 0;
     function translateTurboSettledDom() {
         if (!FeatureSet.enable_extension || !pageConfig.currentPageType || !document.body) return;
         traverseNode(document.body);
@@ -86,9 +91,13 @@
     function scheduleTurboPageTranslation() {
         turboPageTimers.forEach(id => window.clearTimeout(id));
         turboPageTimers = [];
-        translateTurboSettledDom();
-        scheduleReactGlobalNavRefresh();
-        [80, 250, 800, 1800].forEach(delay => {
+        const now = Date.now();
+        if (now - lastTurboImmediateAt >= 50) {
+            lastTurboImmediateAt = now;
+            translateTurboSettledDom();
+            scheduleReactGlobalNavRefresh();
+        }
+        [80, 300, 900].forEach(delay => {
             turboPageTimers.push(window.setTimeout(translateTurboSettledDom, delay));
         });
     }
@@ -190,7 +199,7 @@
                 return;
             }
             if (areaName === 'local' && changes[GhcnMaintenance.DATA_KEY]) {
-                try { maintenanceData = GhcnMaintenance.validateData(changes[GhcnMaintenance.DATA_KEY].newValue || {}); }
+                try { maintenanceData = GhcnMaintenance.storedData(changes[GhcnMaintenance.DATA_KEY].newValue || {}); }
                 catch { return; }
                 pageConfig.textCache?.clear();
                 customWrites = new WeakMap();
@@ -237,8 +246,11 @@
             pageConfig = {};
             return;
         }
-        if (force || newType !== pageConfig.currentPageType) {
+        const typeChanged = newType !== pageConfig.currentPageType;
+        if (typeChanged || !pageConfig.staticDict) {
             pageConfig = buildPageConfig(newType);
+        }
+        if (force || typeChanged) {
             scheduleReadmeTranslation(`${currentPageChangeTrigger}:pageTypeChanged`);
             scheduleIssuePrTranslationControls(`${currentPageChangeTrigger}:pageTypeChanged`);
             scheduleCollaborationHelperControls(`${currentPageChangeTrigger}:pageTypeChanged`);
@@ -397,6 +409,12 @@
                 }
                 updatePageConfig('DOM变化', true);
                 refreshPageObserver();
+                if (typeof scheduleTurboPageTranslation === 'function') {
+                    scheduleTurboPageTranslation();
+                } else {
+                    if (typeof transTitle === 'function') transTitle();
+                    if (typeof transBySelector === 'function') transBySelector();
+                }
             }
         }
 
@@ -439,7 +457,11 @@
                 && (attributeName === 'placeholder' || attributeName === 'aria-label');
         };
 
+        const hasPortalRootNode = (node) => node?.nodeType === Node.ELEMENT_NODE
+            && (node.id === '__primerPortalRoot__' || Boolean(node.querySelector?.('#__primerPortalRoot__')));
+
         const processMutations = mutations => {
+            let portalRootAdded = false;
             // 平铺突变记录并过滤需要处理的节点（链式操作）
             // 使用 mutations.flatMap 进行筛选突变:
             //   1. 针对`节点增加`突变，后期迭代翻译的对象调整为`addedNodes`中记录的新增节点，而不是`target`，此举大幅减少重复迭代翻译
@@ -448,7 +470,11 @@
             mutations.flatMap(({ target, addedNodes, type, attributeName }) => {
                 // 处理子节点添加的情况
                 if (type === 'childList' && addedNodes.length > 0) {
-                    return [...addedNodes].map(node => ({ node, type, attributeName })); // 将新增节点转换为数组
+                    const added = [...addedNodes];
+                    if (!portalRootAdded && added.some(hasPortalRootNode)) {
+                        portalRootAdded = true;
+                    }
+                    return added.map(node => ({ node, type, attributeName })); // 将新增节点转换为数组
                 }
                 // 处理属性和文本内容变更的情况
                 return (type === 'attributes'
@@ -469,6 +495,9 @@
                 // 递归遍历节点树进行处理；属性变化仅更新目标元素自身属性，避免误扫整棵子树
                 traverseNode(node, type === 'attributes')
             );
+            if (portalRootAdded && typeof scheduleReactGlobalNavPortals === 'function') {
+                scheduleReactGlobalNavPortals();
+            }
         }
 
         // 监听 document.body 下 DOM 变化，用于处理节点变化
@@ -476,8 +505,16 @@
             if (!FeatureSet.enable_extension) return;
             handleUrlChange();
             if (!FeatureSet.enable_extension) return;
+            let effectiveMutations = mutations;
+            if (readmeRuntime.isApplyingTranslation) {
+                const activeReadmeRoot = readmeRuntime.activeRoot
+                    || (typeof getReadmeRootElement === 'function' ? getReadmeRootElement() : null);
+                if (!activeReadmeRoot) return;
+                effectiveMutations = mutations.filter(({ target }) => target !== activeReadmeRoot && !activeReadmeRoot.contains?.(target));
+                if (!effectiveMutations.length) return;
+            }
+            if (pageConfig.currentPageType) processMutations(effectiveMutations);
             if (readmeRuntime.isApplyingTranslation) return;
-            if (pageConfig.currentPageType) processMutations(mutations);
             if (FeatureSet.enable_readme_translation) {
                 scheduleReadmeTranslation('mutation');
             } else if (FeatureSet.prefer_chinese_readme && typeof isReadmePage === 'function' && isReadmePage()) {
@@ -534,8 +571,10 @@
     function watchReactHydration() {
         const handledLoadedRoots = new WeakSet();
         const handleLoadedReactRoot = element => {
+            const tag = element?.tagName;
             if (
-                !FeatureSet.enable_extension
+                (tag !== 'REACT-APP' && tag !== 'REACT-PARTIAL')
+                || !FeatureSet.enable_extension
                 || !pageConfig.currentPageType
                 || !element.matches?.('react-app.loaded, react-partial.loaded')
                 || handledLoadedRoots.has(element)
@@ -624,21 +663,21 @@
                     transElement(node.dataset, 'confirm'); // 翻译 浏览器 提示对话框 ok
                     transElement(node.dataset, 'confirmText'); // 翻译 浏览器 提示对话框 ok
                     transElement(node.dataset, 'confirmCancelText'); // 取消按钮 提醒
-                    transElement(node, 'cancelConfirmText'); // 取消按钮 提醒
+                    transElement(node.dataset, 'cancelConfirmText'); // 取消按钮 提醒
                     transElement(node.dataset, 'disableWith'); // 按钮等待提示
-                    if (/tooltipped/.test(node.className)) transElement(node, 'ariaLabel');
+                    if (node.classList?.contains('tooltipped')) transElement(node, 'ariaLabel');
                     break;
 
                 case 'A':
                 case 'SPAN':
                     transElement(node, 'title'); // title 属性
                     transElement(node.dataset, 'visibleText'); // 翻译 浏览器 提示对话框 ok
-                    if (/tooltipped/.test(node.className)) transElement(node, 'ariaLabel');
+                    if (node.classList?.contains('tooltipped')) transElement(node, 'ariaLabel');
                     break;
 
                 default:
                     // 仅当 元素存在'tooltipped'样式 aria-label 才起效果
-                    if (/tooltipped/.test(node.className)) transElement(node, 'ariaLabel'); // 带提示的元素，类似 tooltip 效果的
+                    if (node.classList?.contains('tooltipped')) transElement(node, 'ariaLabel'); // 带提示的元素，类似 tooltip 效果的
                     break;
             }
         }

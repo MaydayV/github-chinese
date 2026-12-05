@@ -8,12 +8,13 @@ var GhcnMaintenance = (() => {
         return String(text || '').replace(/[\xa0\s]+/g, ' ').trim();
     }
     function scope(value) {
-        const text = String(value || '').trim();
+        const text = String(value || '').trim().toLowerCase();
         if (text === '*') return text;
         if (text.length > 300 || /[?#\\\s]/.test(text)) throw new Error('页面范围不能包含查询参数、空格或反斜杠。');
         const match = text.match(/^([^/]+)(\/[^*]*)?(\*)?$/);
         if (!match || !hosts.includes(match[1])) throw new Error('范围格式：github.com/owner/repo/*，只允许末尾通配符。');
-        return match[1] + (match[2] || '/') + (match[3] || '');
+        const path = match[2] || '/';
+        return match[1] + (match[3] ? path + '*' : (path.replace(/\/+$/, '') || '/'));
     }
     function matches(pattern, location) {
         if (pattern === '*') return true;
@@ -69,6 +70,55 @@ var GhcnMaintenance = (() => {
         }
         return best?.target;
     }
+    // Existing ambiguous data keeps the winner selected by the previous lookup ordering.
+    // Imports and new writes still reject equivalent duplicate scopes.
+    function storedData(input) {
+        if (!input || !Array.isArray(input.entries)) return validateData(input || {});
+        if (input.entries.length > 1000) throw new Error('最多 1000 条词条。');
+        const winners = new Map();
+        for (const item of input.entries) {
+            const checked = validateData({ entries: [item] }).entries[0];
+            const raw = String(item.scope || '*').trim();
+            const score = raw.endsWith('*') ? raw.length - 1 : 10000 + raw.length;
+            const key = checked.scope + '\n' + checked.source;
+            if (!winners.has(key) || winners.get(key).score < score) winners.set(key, { entry: checked, score });
+        }
+        return validateData({ entries: [...winners.values()].map(row => row.entry), excluded: input.excluded });
+    }
+    function applyUpdate(current, operation) {
+        if (!operation || typeof operation !== 'object') throw new Error('无效的词库操作。');
+        if (operation.type === 'replace') return validateData(operation.data);
+        const data = storedData(current);
+        const keyOf = row => scope(row.scope || '*') + '\n' + normalize(row.source);
+        if (operation.type === 'add') data.entries.push(operation.entry);
+        else if (operation.type === 'edit' || operation.type === 'delete') {
+            const index = data.entries.findIndex(row => keyOf(row) === keyOf(operation.previous || {}));
+            if (index < 0 || data.entries[index].target !== operation.previous.target) throw new Error('该词条已被其他操作修改或删除，请刷新列表后重试。');
+            if (operation.type === 'edit') data.entries[index] = operation.entry;
+            else data.entries.splice(index, 1);
+        } else if (operation.type === 'merge') {
+            const entries = validateData({ entries: operation.entries }).entries;
+            const merged = new Map(data.entries.map(row => [keyOf(row), row]));
+            entries.forEach(row => merged.set(keyOf(row), row));
+            data.entries = [...merged.values()];
+        } else if (operation.type === 'excluded') data.excluded = operation.excluded;
+        else if (operation.type === 'toggleExcluded') {
+            const pattern = scope(operation.scope);
+            if (operation.excluded === true) data.excluded.push(pattern);
+            else if (operation.excluded === false) data.excluded = data.excluded.filter(row => row !== pattern);
+            else throw new Error('排除状态无效。');
+        } else throw new Error('不支持的词库操作。');
+        return validateData(data);
+    }
+    function requestUpdate(operation) {
+        return new Promise((resolve, reject) => {
+            chrome.runtime.sendMessage({ type: 'ghcn-maintenance-update', operation }, response => {
+                if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
+                else if (!response?.ok) reject(new Error(response?.error || '词库保存失败，请重试。'));
+                else resolve(response.data);
+            });
+        });
+    }
     function collectable(text, pathname = '') {
         if (typeof text !== 'string' || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(text)) return false;
         const normalized = normalize(text);
@@ -119,5 +169,5 @@ var GhcnMaintenance = (() => {
         }
         return { data: validateData(input.data), settings: settings(input.settings || {}, defaults, allowSecrets) };
     }
-    return { DATA_KEY, MISS_KEY, normalize, scope, matches, validateData, lookup, collectable, settings, backup };
+    return { DATA_KEY, MISS_KEY, normalize, scope, matches, validateData, storedData, applyUpdate, requestUpdate, lookup, collectable, settings, backup };
 })();

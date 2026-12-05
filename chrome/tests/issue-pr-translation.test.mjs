@@ -81,7 +81,8 @@ test('translated clone does not inherit extension marker that skips text collect
 
 test('Issue and PR translation switch persists when toggled', () => {
   assert.match(optionsJs, /function savePartialValues\(/);
-  assert.match(optionsJs, /savePartialValues\(\{\s*enable_issue_pr_translation:/);
+  assert.match(optionsJs, /FEATURE_SWITCH_SPECS[\s\S]*id:\s*'enable_issue_pr_translation'/);
+  assert.match(optionsJs, /FEATURE_SWITCH_SPECS\.forEach[\s\S]*savePartialValues\(patch\)/);
 });
 
 test('translation connection test is visible for every provider', () => {
@@ -168,13 +169,13 @@ test('README translation switch persists both enabled and disabled states', () =
   browserOptions.forEach(({ browser, js }) => {
     assert.match(
       js,
-      /savePartialValues\(\{\s*enable_readme_translation: true,/,
-      `${browser} 应持久化 README 翻译开启状态`,
+      /id:\s*'enable_readme_translation'[\s\S]*enableMessage:[\s\S]*disableMessage:[\s\S]*resetAdvancedOnEnable:\s*true/,
+      `${browser} 应声明 README 翻译开关开启与关闭持久化配置`,
     );
     assert.match(
       js,
-      /savePartialValues\(\{\s*enable_readme_translation: false,/,
-      `${browser} 应持久化 README 翻译关闭状态`,
+      /const patch = \{ \[id\]: true \};[\s\S]*savePartialValues\(patch\)[\s\S]*const patch = \{ \[id\]: false \};[\s\S]*savePartialValues\(patch\)/,
+      `${browser} 应统一持久化功能开关的开启与关闭状态`,
     );
   });
 });
@@ -219,12 +220,16 @@ test('README translation debug switch records concurrent batches and remaining n
 
 test('README translation switch rolls back the UI when persistence fails', () => {
   browserOptions.forEach(({ browser, js }) => {
-    const handlerStart = js.indexOf("mainSwitch?.addEventListener('change', async () =>");
-    const handlerEnd = js.indexOf("const issuePrSwitch", handlerStart);
+    const handlerStart = js.indexOf('FEATURE_SWITCH_SPECS.forEach(');
+    const handlerEnd = js.indexOf('const closeAllTips', handlerStart);
     const handler = handlerStart >= 0 && handlerEnd > handlerStart
       ? js.slice(handlerStart, handlerEnd)
       : '';
-    assert.match(handler, /catch \(error\) \{[\s\S]*applyValues\(LAST_SAVED_VALUES\);[\s\S]*setStatus\('保存 README 翻译设置失败，请重试。', 'error'\)/, `${browser} 持久化失败时应恢复界面状态`);
+    assert.match(
+      handler,
+      /catch \(error\) \{[\s\S]*syncSwitchInputsFromSaved\(\);[\s\S]*setStatus\(`保存\$\{label\}设置失败，请重试。`, 'error'\)/,
+      `${browser} 持久化失败时应恢复界面状态`,
+    );
   });
 });
 
@@ -351,7 +356,8 @@ test('collaboration helper setting is exposed across options and content script'
     assert.match(js, /enable_collaboration_helper:\s*false/, `${browser} options.js 应包含 enable_collaboration_helper 默认设置`);
     assert.match(html, /id="enable_collaboration_helper"/, `${browser} options.html 应包含 enable_collaboration_helper 元素`);
     assert.match(html, /启用协作润色助手/, `${browser} options.html 应包含协作润色助手文案`);
-    assert.match(js, /savePartialValues\(\{\s*enable_collaboration_helper:/, `${browser} options.js 应在开关切换时持久化保存`);
+    assert.match(js, /FEATURE_SWITCH_SPECS[\s\S]*id:\s*'enable_collaboration_helper'/, `${browser} options.js 应包含协作润色开关持久化配置`);
+    assert.match(js, /FEATURE_SWITCH_SPECS\.forEach[\s\S]*savePartialValues\(patch\)/, `${browser} options.js 应在开关切换时持久化保存`);
   });
   browserContent.forEach(({ browser, js }) => {
     assert.match(js, /enable_collaboration_helper:\s*false/, `${browser} content.js 应包含 enable_collaboration_helper 默认设置`);
@@ -405,7 +411,8 @@ test('tldr capsule setting is exposed across options and content script', () => 
     assert.match(js, /enable_repo_tldr:\s*false/, `${browser} options.js 应包含 enable_repo_tldr 默认设置`);
     assert.match(html, /id="enable_repo_tldr"/, `${browser} options.html 应包含 enable_repo_tldr 元素`);
     assert.match(html, /启用仓库首页 AI 速读胶囊/, `${browser} options.html 应包含速读胶囊开关文案`);
-    assert.match(js, /savePartialValues\(\{\s*enable_repo_tldr:/, `${browser} options.js 应在开关切换时持久化保存`);
+    assert.match(js, /FEATURE_SWITCH_SPECS[\s\S]*id:\s*'enable_repo_tldr'/, `${browser} options.js 应包含速读胶囊开关持久化配置`);
+    assert.match(js, /FEATURE_SWITCH_SPECS\.forEach[\s\S]*savePartialValues\(patch\)/, `${browser} options.js 应在开关切换时持久化保存`);
   });
   browserContent.forEach(({ browser, js }) => {
     assert.match(js, /enable_repo_tldr:\s*false/, `${browser} content.js 应包含 enable_repo_tldr 默认设置`);
@@ -637,6 +644,7 @@ test('TL;DR escapes errors, mounts above native Chinese controls, refreshes reus
     getStableReadmeTextHash: (s) => `h:${String(s || '').length}`,
     normalizeText: (s) => String(s || '').replace(/\s+/g, ' ').trim(),
     normalizeRuntimeErrorMessage: (err) => String(err?.message || err || ''),
+    getReadmeUsageTokens: () => 10,
     window: { location: { href: 'https://github.com/o/r', pathname: '/o/r' }, setTimeout, clearTimeout },
     chrome: { storage: { local: { get: async () => ({}), set: async () => {} } } },
     chineseReadme: { state: { root: readmeRoot, controls } },
@@ -1173,4 +1181,285 @@ test('TL;DR mount cleanly absorbs invalidated extension context without unhandle
   } finally {
     process.off('unhandledRejection', onUnhandled);
   }
+});
+
+test('TL;DR dark-mode CSS covers auto/sync-with-system and dark-theme light mode across all browsers', () => {
+  browserContent.forEach(({ browser, js }) => {
+    const head = makeMiniEl('head');
+    const ctx = {
+      console, URL, Math, Date,
+      window: { location: { href: 'https://github.com/o/r', pathname: '/o/r' }, setTimeout, clearTimeout },
+      document: {
+        head,
+        getElementById: () => null,
+        createElement: (tag) => makeMiniEl(tag),
+      },
+    };
+    createContext(ctx);
+    assert.match(js, /\[data-color-mode="auto"\]:not\(\[data-dark-theme\*="light"\]\)/, `${browser} content.js 应适配 auto 跟随系统深色模式`);
+    assert.match(js, /\[data-color-mode="light"\]\[data-light-theme\*="dark"\]/, `${browser} content.js 应适配 light 模式选择暗色主题`);
+
+    runInContext(`${readSrc('core/constants.js')}\n${readSrc('core/utils.js')}\n${readSrc('features/tldr-capsule.js')}`, ctx);
+    ctx.injectTldrCapsuleStyles();
+    const styleEl = head.children.find((el) => el.id === 'ghcn-tldr-style');
+    assert.ok(styleEl, `${browser} 应注入 ghcn-tldr-style 样式节点`);
+    const css = styleEl.textContent;
+
+    assert.match(
+      css,
+      /\[data-color-mode="dark"\] \.ghcn-tldr-body,\s*\[data-color-mode="light"\]\[data-light-theme\*="dark"\] \.ghcn-tldr-body\s*\{[^}]*background-color:\s*rgba\(46,\s*160,\s*67,\s*0\.08\)\s*!important;[^}]*color:\s*var\(--fgColor-default,\s*#e6edf3\)\s*!important;/,
+      `${browser} 显式深色与深色主题应覆盖 .ghcn-tldr-body 背景与文字颜色`,
+    );
+    assert.match(
+      css,
+      /@media \(prefers-color-scheme: dark\)\s*\{[\s\S]*?\[data-color-mode="auto"\]:not\(\[data-dark-theme\*="light"\]\) \.ghcn-tldr-body\s*\{[^}]*background-color:\s*rgba\(46,\s*160,\s*67,\s*0\.08\)\s*!important;[^}]*color:\s*var\(--fgColor-default,\s*#e6edf3\)\s*!important;/,
+      `${browser} 跟随系统深色模式 (data-color-mode="auto") 下应覆盖 .ghcn-tldr-body`,
+    );
+    assert.match(
+      css,
+      /@media \(prefers-color-scheme: light\)\s*\{[\s\S]*?\[data-color-mode="auto"\]\[data-light-theme\*="dark"\] \.ghcn-tldr-body\s*\{[^}]*background-color:\s*rgba\(46,\s*160,\s*67,\s*0\.08\)\s*!important;[^}]*color:\s*var\(--fgColor-default,\s*#e6edf3\)\s*!important;/,
+      `${browser} auto 模式下日间选择了暗色主题时应覆盖 .ghcn-tldr-body`,
+    );
+  });
+});
+
+test('TL;DR preserves active/loading header button state across React remount and keeps collapsed card out of sync races', async () => {
+  const readmeRoot = makeMiniEl('article');
+  readmeRoot.textContent = 'This project provides a complete toolkit with over eighty characters of clear English introduction.';
+  readmeRoot.cloneNode = () => ({ textContent: readmeRoot.textContent, querySelectorAll: () => [] });
+  const readmeWrapper = makeMiniEl('div');
+  readmeWrapper.appendChild(readmeRoot);
+
+  const headerContainer = makeMiniEl('div');
+  const copilotBtn = makeMiniEl('button');
+  headerContainer.appendChild(copilotBtn);
+
+  // 场景 A：已激活且正在加载中的头部按钮因 React 重绘与原位置错位被重建，卡片不得被误隐藏
+  const stalePosBtn = makeMiniEl('button');
+  stalePosBtn.dataset.ghcnTldr = 'header-btn';
+  stalePosBtn.classList.add('is-active', 'is-loading');
+  stalePosBtn.setAttribute('aria-expanded', 'true');
+  const detachedContainer = makeMiniEl('div');
+  detachedContainer.appendChild(stalePosBtn);
+
+  const activeCard = makeMiniEl('section');
+  activeCard.dataset.ghcnTldr = 'capsule';
+  activeCard.dataset.pathname = '/o/r';
+  activeCard.style.display = '';
+  readmeWrapper.insertBefore(activeCard, readmeRoot);
+
+  let currentHeaderBtn = stalePosBtn;
+  let currentCard = activeCard;
+  let resolveFetch;
+  const ctx = {
+    console, URL, Math, Date,
+    performance: { now: () => 10 },
+    isPageExcluded: () => false,
+    getStableReadmeTextHash: (s) => `h:${String(s || '').length}`,
+    normalizeText: (s) => String(s || '').replace(/\s+/g, ' ').trim(),
+    normalizeRuntimeErrorMessage: (err) => String(err?.message || err || ''),
+    getReadmeUsageTokens: () => 10,
+    window: { location: { href: 'https://github.com/o/r', pathname: '/o/r' }, setTimeout, clearTimeout },
+    chrome: { storage: { local: { get: async () => ({}), set: async () => {} } } },
+    isReadmePage: () => true,
+    getReadmeElementState: () => null,
+    getRepoCachedTranslation: async () => null,
+    ensureRepoCacheLoaded: async () => {},
+    upsertRepoCachedTranslation: async () => {},
+    appendReadmeTranslationRecord: async () => {},
+    findReadmeHeaderActions: () => ({ container: headerContainer, beforeEl: copilotBtn }),
+    proxyFetchJson: () => new Promise((resolve) => { resolveFetch = resolve; }),
+    document: {
+      querySelector: (sel) => {
+        if (sel === '[data-ghcn-tldr="header-btn"]') {
+          return currentHeaderBtn?.isConnected ? currentHeaderBtn : (headerContainer.children.find((el) => el.dataset?.ghcnTldr === 'header-btn') || null);
+        }
+        if (sel === '[data-ghcn-tldr="capsule"]') {
+          return currentCard?.isConnected ? currentCard : null;
+        }
+        return null;
+      },
+      querySelectorAll: () => [],
+      createElement: (tag) => makeMiniEl(tag),
+      getElementById: () => null,
+    },
+  };
+  createContext(ctx);
+  runInContext(`${readSrc('core/constants.js')}\n${readSrc('core/utils.js')}\n${readSrc('providers/provider-config.js')}\n${readSrc('providers/cloud-translators.js')}\n${readSrc('features/tldr-capsule.js')}`, ctx);
+  runInContext('FeatureSet.enable_extension = true; FeatureSet.enable_repo_tldr = true; FeatureSet.readme_enable_repo_cache = false;', ctx);
+  ctx.getProviderConfig = () => ({ ok: true, provider: 'deepseek', model: 'deepseek-flash', url: 'https://api.deepseek.com/chat/completions', key: 'k' });
+  ctx.findReadmeHeaderActions = () => ({ container: headerContainer, beforeEl: copilotBtn });
+  ctx.proxyFetchJson = () => new Promise((resolve) => { resolveFetch = resolve; });
+  ctx.getRepoCachedTranslation = async () => null;
+  ctx.upsertRepoCachedTranslation = async () => {};
+  ctx.appendReadmeTranslationRecord = async () => {};
+
+  activeCard.dataset.sourceHash = ctx.getTldrSourceHash(readmeRoot);
+  await ctx.mountTldrCapsule(readmeRoot, { fullName: 'o/r' });
+
+  const rebuiltBtn = headerContainer.children.find((el) => el.dataset?.ghcnTldr === 'header-btn');
+  currentHeaderBtn = rebuiltBtn;
+  assert.ok(rebuiltBtn, '错位后应重建头部按钮');
+  assert.notStrictEqual(rebuiltBtn, stalePosBtn);
+  assert.strictEqual(rebuiltBtn.classList.contains('is-active'), true, '重建头部按钮应保留 is-active 状态');
+  assert.strictEqual(rebuiltBtn.classList.contains('is-loading'), true, '重建头部按钮应保留 is-loading 状态');
+  assert.strictEqual(rebuiltBtn.getAttribute('aria-expanded'), 'true', '重建头部按钮应保留 aria-expanded="true"');
+  assert.strictEqual(activeCard.style.display, '', '按钮重建期间正在展示的卡片不得被错误隐藏');
+
+  // 场景 B：请求进行中用户手动收起卡片，响应返回后不得强行恢复 is-active / aria-expanded="true"
+  const pendingGen = ctx.executeTldrGeneration(activeCard, { fullName: 'o/r' }, readmeRoot, activeCard.dataset.sourceHash);
+  await new Promise((r) => setTimeout(r, 0));
+  activeCard.style.display = 'none';
+  rebuiltBtn.classList.remove('is-active');
+  rebuiltBtn.setAttribute('aria-expanded', 'false');
+
+  resolveFetch({ choices: [{ message: { content: '- **🎯 核心定位**：测试收起竞态' } }] });
+  await pendingGen;
+  assert.match(activeCard.innerHTML, /测试收起竞态/);
+  assert.strictEqual(activeCard.style.display, 'none', '已收起的卡片应保持收起状态');
+  assert.strictEqual(rebuiltBtn.classList.contains('is-loading'), false, '请求完成后应清除 is-loading');
+  assert.strictEqual(rebuiltBtn.classList.contains('is-active'), false, '卡片保持收起时不得重新标为 is-active');
+  assert.strictEqual(rebuiltBtn.getAttribute('aria-expanded'), 'false', '卡片保持收起时 aria-expanded 应保持 false');
+});
+
+test('discussion, collaboration and popup CSS support dark/auto themes and accessible focus styles', () => {
+  browserContent.forEach(({ browser, js }) => {
+    const discStart = js.indexOf("style.id = 'ghcn-discussion-translate-style'");
+    const discStyles = js.slice(discStart, discStart + 6000);
+    assert.match(discStyles, /\.ghcn-discussion-translate-toolbar/, `${browser}: discussion 样式函数缺失 toolbar 选择器`);
+    assert.match(discStyles, /\[data-color-mode="auto"\]:not\(\[data-dark-theme\*="light"\]\)/, `${browser}: discussion CSS 应覆盖跟随系统深色模式`);
+    assert.match(discStyles, /\[data-color-mode="light"\]\[data-light-theme\*="dark"\]/, `${browser}: discussion CSS 应覆盖浅色模式选择暗色主题`);
+
+    const collabStart = js.indexOf("style.id = 'ghcn-collab-style'");
+    const collabStyles = js.slice(collabStart, collabStart + 14000);
+    assert.match(collabStyles, /\.ghcn-collab-modal/, `${browser}: collaboration 样式函数缺失 modal 选择器`);
+    assert.match(collabStyles, /\[data-color-mode="auto"\]:not\(\[data-dark-theme\*="light"\]\)/, `${browser}: collaboration modal CSS 应覆盖跟随系统深色模式`);
+    assert.match(collabStyles, /\[data-color-mode="light"\]\[data-light-theme\*="dark"\]/, `${browser}: collaboration modal CSS 应覆盖暗色主题`);
+  });
+  for (const browser of ['chrome', 'edge', 'firefox']) {
+    const popupCss = readFileSync(new URL(`../../${browser}/popup/popup.css`, import.meta.url), 'utf8');
+    assert.match(popupCss, /width:\s*320px/, `${browser}: popup.css 应固定 320px 宽度`);
+    assert.match(popupCss, /color-scheme:\s*light dark/, `${browser}: popup.css 应声明 color-scheme`);
+    assert.match(popupCss, /:focus-visible/, `${browser}: popup.css 应定义键盘焦点样式`);
+  }
+});
+
+test('Primer portal drawers and menus under AppHeader translate without being mistaken for search dialogs', () => {
+  const portalRoot = makeMiniEl('div', { id: '__primerPortalRoot__' });
+  const navDialog = makeMiniEl('div', { role: 'dialog', 'aria-label': 'Navigation menu' });
+  const navItem1 = makeMiniEl('span');
+  const navText1 = { nodeType: 3, data: 'All issues', parentElement: navItem1 };
+  navItem1.childNodes = [navText1];
+  const navItem2 = makeMiniEl('span');
+  const navText2 = { nodeType: 3, data: 'MCP registry', parentElement: navItem2 };
+  navItem2.childNodes = [navText2];
+  navDialog.appendChild(navItem1);
+  navDialog.appendChild(navItem2);
+
+  const userDialog = makeMiniEl('div', { role: 'dialog', 'aria-label': 'User navigation' });
+  const userItem1 = makeMiniEl('span');
+  const userText1 = { nodeType: 3, data: 'Copilot settings', parentElement: userItem1 };
+  userItem1.childNodes = [userText1];
+  const userItem2 = makeMiniEl('span');
+  const userText2 = { nodeType: 3, data: 'Sign out', parentElement: userItem2 };
+  userItem2.childNodes = [userText2];
+  userDialog.appendChild(userItem1);
+  userDialog.appendChild(userItem2);
+
+  const searchDialog = makeMiniEl('div', { id: 'search-suggestions-dialog', role: 'dialog', 'aria-label': 'Quick search' });
+  portalRoot.appendChild(navDialog);
+  portalRoot.appendChild(userDialog);
+  portalRoot.appendChild(searchDialog);
+
+  const portalNodes = [navDialog, navItem1, navItem2, userDialog, userItem1, userItem2];
+  portalNodes.forEach((n) => {
+    const origClosest = n.closest.bind(n);
+    n.closest = (sel) => {
+      if (sel.includes('#__primerPortalRoot__')) return portalRoot;
+      if (sel.includes('textarea') || sel.includes('.notranslate') || sel.includes('#qb-input-query')) return null;
+      return origClosest(sel);
+    };
+  });
+  navDialog.matches = (sel) => sel.includes('[role="dialog"]');
+  userDialog.matches = (sel) => sel.includes('[role="dialog"]');
+  searchDialog.matches = (sel) => sel.includes('#search-suggestions-dialog') || sel.includes('[aria-label="Quick search"]');
+
+  const textNodes = [navText1, navText2, userText1, userText2];
+  const listeners = [];
+  const ctx = {
+    console, Date,
+    Node: { ELEMENT_NODE: 1, TEXT_NODE: 3 },
+    NodeFilter: { SHOW_ELEMENT: 1, SHOW_TEXT: 4, FILTER_ACCEPT: 1, FILTER_REJECT: 2 },
+    CONFIG: { LANG: 'zh-CN' },
+    FeatureSet: { enable_extension: true },
+    I18N: {
+      conf: { reactGlobalNavLabels: {}, reactGlobalNavRegexpRules: [] },
+      'zh-CN': {
+        public: {
+          static: {
+            'All issues': '所有议题',
+            'MCP registry': 'MCP 互联',
+            'Copilot settings': 'Copilot 设置',
+            'Sign out': '退出',
+          },
+          regexp: [],
+        },
+      },
+    },
+    GhcnMaintenance: { lookup: () => undefined },
+    maintenanceData: { entries: [] },
+    pageConfig: { currentPageType: 'homepage', staticDict: {} },
+    MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } },
+    window: {
+      location: { hostname: 'github.com', pathname: '/' },
+      addEventListener() {},
+      setTimeout: (fn) => { return 1; },
+      clearTimeout() {},
+      requestAnimationFrame: (fn) => { fn(); return 1; },
+      cancelAnimationFrame() {},
+    },
+    document: {
+      readyState: 'complete',
+      activeElement: navDialog,
+      querySelector: (sel) => (sel === '#__primerPortalRoot__' ? portalRoot : null),
+      querySelectorAll: (sel) => {
+        if (sel.includes('[role="dialog"]')) return [navDialog, userDialog, searchDialog];
+        return [];
+      },
+      addEventListener: (name, fn) => listeners.push({ name, fn }),
+      createTreeWalker: (surface) => {
+        const list = surface === navDialog ? [navText1, navText2] : (surface === userDialog ? [userText1, userText2] : []);
+        let i = 0;
+        return { nextNode: () => (i < list.length ? list[i++] : null) };
+      },
+    },
+  };
+  createContext(ctx);
+  runInContext(`${readSrc('features/ui-localization.js')}`, ctx);
+
+  const appHeaderBtn = makeMiniEl('button');
+  appHeaderBtn.closest = (sel) => (sel.includes('button') || sel.includes('header') ? appHeaderBtn : null);
+
+  assert.strictEqual(ctx.isReactGlobalNavPortalNode(navDialog), true, 'AppHeader 打开的导航抽屉必须被识别为 portal 节点');
+  assert.strictEqual(ctx.isReactGlobalNavPortalNode(userDialog), true, '头像下拉弹层必须被识别为 portal 节点');
+
+  ctx.setupReactGlobalNavTranslation();
+  listeners.filter((l) => l.name === 'click').forEach((l) => l.fn({ target: appHeaderBtn }));
+  assert.strictEqual(navText1.data, '所有议题', '左侧导航抽屉 All issues 应即时翻译');
+  assert.strictEqual(navText2.data, 'MCP 互联', '左侧导航抽屉 MCP registry 应即时翻译');
+  assert.strictEqual(userText1.data, 'Copilot 设置', '头像弹层 Copilot settings 应即时翻译');
+  assert.strictEqual(userText2.data, '退出', '头像弹层 Sign out 应即时翻译');
+
+  // 搜索框自身仍保留 700ms 延迟保护，不得在挂载后立即被改写
+  assert.strictEqual(searchDialog.textContent, '', '搜索建议弹窗在活跃阶段仍保持保护');
+
+  // 验证测试连通性与保存设置在统一步骤栏中按“先测试后保存”排列
+  browserOptions.forEach(({ browser, html }) => {
+    const connSectionStart = html.indexOf('<section class="card connection-test">');
+    const connSectionEnd = html.indexOf('</section>', connSectionStart);
+    const connSection = html.slice(connSectionStart, connSectionEnd);
+    const testIdx = connSection.indexOf('id="testConnection"');
+    const saveIdx = connSection.indexOf('type="submit"');
+    assert.ok(testIdx >= 0 && saveIdx > testIdx, `${browser}: 应将测试连通性排在保存设置之前且共处统一底部操作卡片`);
+  });
 });

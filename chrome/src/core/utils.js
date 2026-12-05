@@ -68,6 +68,11 @@
 
         if (Array.isArray(value)) {
             return value
+                .filter((item) => {
+                    if (!item || typeof item !== 'object') return true;
+                    const partType = String(item.type || '').toLowerCase();
+                    return partType !== 'thinking' && partType !== 'reasoning' && partType !== 'reasoning_content';
+                })
                 .map(item => normalizeTranslationText(item, depth + 1))
                 .filter(Boolean)
                 .join('');

@@ -111,6 +111,39 @@ function collectValues() {
   }, {});
 }
 
+const API_CONFIG_KEYS = [
+  'readme_provider',
+  'readme_deepl_api_url',
+  'readme_deepl_api_key',
+  'readme_google_api_url',
+  'readme_google_api_key',
+  'readme_azure_api_url',
+  'readme_azure_api_key',
+  'readme_azure_region',
+  'readme_openai_api_url',
+  'readme_openai_api_key',
+  'readme_openai_model',
+  'readme_qwen_mt_api_url',
+  'readme_qwen_mt_api_key',
+  'readme_qwen_mt_model',
+  'readme_index_translate_api_url',
+  'readme_index_translate_api_key',
+  'readme_index_translate_model',
+];
+
+function hasUnsavedApiChanges(values, savedValues = LAST_SAVED_VALUES) {
+  if (!values || !savedValues) return false;
+  return API_CONFIG_KEYS.some((key) => {
+    const nextVal = key.endsWith('_api_url')
+      ? normalizeUrl(values[key])
+      : String(values[key] || '').trim();
+    const savedVal = key.endsWith('_api_url')
+      ? normalizeUrl(savedValues[key])
+      : String(savedValues[key] || '').trim();
+    return nextVal !== savedVal;
+  });
+}
+
 function updateAdvancedSwitchUi(mainEnabled) {
   ADVANCED_SWITCH_KEYS.forEach((key) => {
     const input = byId(key);
@@ -149,7 +182,7 @@ function applyValues(values) {
   });
 
   refreshProviderPanel(values.readme_provider || DEFAULTS.readme_provider);
-  updateAdvancedSwitchUi(Boolean(values.enable_readme_translation));
+  updateAdvancedSwitchUi(isAnyAiTranslationEnabled(values));
 }
 
 function refreshProviderPanel(provider) {
@@ -180,6 +213,15 @@ function getIndexTranslateDefaults() {
   };
 }
 
+function getUrlOriginSafe(rawUrl) {
+  try {
+    const cleaned = normalizeUrl(rawUrl);
+    return cleaned ? new URL(cleaned).origin : '';
+  } catch {
+    return '';
+  }
+}
+
 function applyProviderDefaultsToValues(values) {
   const provider = (values.readme_provider || '').trim().toLowerCase();
   const nextValues = { ...values };
@@ -208,6 +250,12 @@ function applyProviderDefaultsToValues(values) {
 
   const defaults = getAiProviderDefaults(provider);
   if (!defaults) return nextValues;
+
+  const prevOrigin = getUrlOriginSafe(nextValues.readme_openai_api_url);
+  const nextOrigin = getUrlOriginSafe(defaults.apiUrl);
+  if (prevOrigin && nextOrigin && prevOrigin !== nextOrigin) {
+    nextValues.readme_openai_api_key = '';
+  }
 
   nextValues.readme_openai_api_url = defaults.apiUrl;
   nextValues.readme_openai_model = defaults.model;
@@ -276,11 +324,16 @@ function isMiniMaxEndpoint(url) {
 }
 
 function isKimiEndpoint(url) {
-  return getProviderHost(url) === 'api.moonshot.ai';
+  const host = getProviderHost(url);
+  return host === 'api.moonshot.ai' || host === 'api.moonshot.cn';
 }
 
 function isZhipuEndpoint(url) {
   return getProviderHost(url) === 'open.bigmodel.cn';
+}
+
+function isVolcengineEndpoint(url) {
+  return /^ark\.[^.]+\.volces\.com$/i.test(getProviderHost(url));
 }
 
 function normalizeOpenAiEndpoint(url) {
@@ -306,23 +359,30 @@ function normalizeOpenAiEndpoint(url) {
 function applyOpenAiCompatibleRequestOptions(payload, config) {
   if (!payload) return payload;
 
+  const provider = String(config?.provider || '').trim().toLowerCase();
+  const modelName = String(config?.model || payload?.model || '').trim();
+  if (/^(?:o1|o3|o4|gpt-5)(?:[-_.]|$)/i.test(modelName) && Object.hasOwn(payload, 'temperature')) {
+    delete payload.temperature;
+  }
+
   // 兼容官方端点、本地桥接及使用原模型名的中转接口。
-  const isIndexTranslate = config?.provider === 'index_translate'
+  const isIndexTranslate = provider === 'index_translate'
     || getProviderHost(config?.url) === 'index-translate.bilibili.com'
-    || /(?:^|\/)Index-Translate(?:-|$)/i.test(String(config?.model || '').trim());
+    || /(?:^|\/)Index-Translate(?:-|$)/i.test(modelName);
   if (isIndexTranslate) {
     payload.stream = false;
     payload.chat_template_kwargs = { ...payload.chat_template_kwargs, enable_thinking: false };
-  } else if (isDeepSeekEndpoint(config?.url) || isKimiEndpoint(config?.url)) {
+  } else if (provider === 'deepseek' || provider === 'kimi' || provider === 'volcengine'
+    || isDeepSeekEndpoint(config?.url) || isKimiEndpoint(config?.url) || isVolcengineEndpoint(config?.url)) {
     payload.stream = false;
     payload.thinking = { type: 'disabled' };
-  } else if (isQwenEndpoint(config?.url)) {
+  } else if (provider === 'qwen' || isQwenEndpoint(config?.url)) {
     payload.stream = false;
     payload.enable_thinking = false;
-  } else if (isMiniMaxEndpoint(config?.url)) {
+  } else if (provider === 'minimax' || isMiniMaxEndpoint(config?.url)) {
     payload.stream = false;
     payload.reasoning_split = true;
-  } else if (isZhipuEndpoint(config?.url)) {
+  } else if (provider === 'zhipu' || isZhipuEndpoint(config?.url)) {
     payload.stream = false;
     payload.thinking = { type: 'disabled' };
     payload.do_sample = false;
@@ -516,7 +576,7 @@ function enforceFeatureSwitchRules(values, options = {}) {
     'readme_enable_debug',
   ];
 
-  if (!nextValues.enable_readme_translation) {
+  if (!isAnyAiTranslationEnabled(nextValues)) {
     advancedSwitchKeys.forEach((key) => {
       nextValues[key] = false;
     });
@@ -577,6 +637,7 @@ async function loadValues() {
   const ruled = enforceFeatureSwitchRules(rawValues, { requireApiConfig: false });
   let normalized = ruled.values;
 
+  let autoDisabledByPermission = false;
   if (isAnyAiTranslationEnabled(normalized)) {
     let permission = { ok: false };
     try {
@@ -585,6 +646,7 @@ async function loadValues() {
       console.warn('检查接口权限失败，已回退关闭翻译开关:', error);
     }
     if (!permission.ok) {
+      autoDisabledByPermission = true;
       normalized = enforceFeatureSwitchRules(
         {
           ...normalized,
@@ -604,6 +666,10 @@ async function loadValues() {
 
   if (hasSettingDifference(rawValues, normalized)) {
     await chrome.storage.sync.set(normalized);
+  }
+
+  if (autoDisabledByPermission) {
+    setStatus('接口域名权限未授权，已自动关闭内容翻译开关；请到“翻译接口”重新保存授权。', 'error');
   }
 }
 
@@ -836,15 +902,6 @@ function formatNumber(value) {
   const number = Number(value);
   if (!Number.isFinite(number) || number <= 0) return '0';
   return number.toLocaleString('zh-CN');
-}
-
-function escapeHtml(value) {
-  return String(value || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
 }
 
 function buildRepoUrl(repoFullName) {
@@ -1148,313 +1205,234 @@ function exportDebugLogs() {
 }
 
 function setActiveTab(tabId) {
+  const normalizedTabId = ['features', 'api', 'records', 'maintenance'].includes(tabId) ? tabId : 'features';
   document.querySelectorAll('.tab-btn').forEach((button) => {
-    const isActive = button.dataset.tabTarget === tabId;
+    const isActive = button.dataset.tabTarget === normalizedTabId;
     button.classList.toggle('is-active', isActive);
     button.setAttribute('aria-selected', isActive ? 'true' : 'false');
+    button.setAttribute('tabindex', isActive ? '0' : '-1');
   });
 
   document.querySelectorAll('.tab-panel').forEach((panel) => {
-    panel.classList.toggle('is-active', panel.dataset.tabPanel === tabId);
+    panel.classList.toggle('is-active', panel.dataset.tabPanel === normalizedTabId);
   });
 }
 
 function bindEvents() {
-  document.querySelectorAll('.tab-btn').forEach((button) => {
+  let testConnectionSeq = 0;
+  let switchWriteQueue = Promise.resolve();
+  const enqueueSwitchWrite = (task) => {
+    const run = switchWriteQueue.catch(() => {}).then(task);
+    switchWriteQueue = run.catch(() => {});
+    return run;
+  };
+
+  const tabButtons = [...document.querySelectorAll('.tab-btn')];
+  tabButtons.forEach((button, index) => {
     button.addEventListener('click', () => {
       setActiveTab(button.dataset.tabTarget || 'features');
       setStatus('');
+      updateStatusElement(byId('maintenanceStatus'), '', '');
+    });
+    button.addEventListener('keydown', (event) => {
+      let nextIndex = -1;
+      if (event.key === 'ArrowRight') nextIndex = (index + 1) % tabButtons.length;
+      else if (event.key === 'ArrowLeft') nextIndex = (index - 1 + tabButtons.length) % tabButtons.length;
+      else if (event.key === 'Home') nextIndex = 0;
+      else if (event.key === 'End') nextIndex = tabButtons.length - 1;
+      if (nextIndex === -1) return;
+      event.preventDefault();
+      const target = tabButtons[nextIndex];
+      target.click();
+      target.focus();
     });
   });
 
+  const testButton = byId('testConnection');
   const providerEl = byId('readme_provider');
   providerEl?.addEventListener('change', () => {
+    testConnectionSeq += 1;
+    if (testButton) testButton.disabled = false;
+    const prevKey = byId('readme_openai_api_key')?.value || '';
     const nextValues = applyProviderDefaultsToValues(collectValues());
-    applyValues(nextValues);
-    setStatus('');
+    const clearedKey = Boolean(prevKey && !nextValues.readme_openai_api_key);
+    ['readme_openai_api_url', 'readme_openai_model', 'readme_openai_api_key',
+      'readme_qwen_mt_api_url', 'readme_qwen_mt_model',
+      'readme_index_translate_api_url', 'readme_index_translate_model'].forEach((id) => {
+      const el = byId(id);
+      if (el && Object.hasOwn(nextValues, id)) el.value = nextValues[id] || '';
+    });
+    refreshProviderPanel(nextValues.readme_provider || DEFAULTS.readme_provider);
+    setStatus(
+      clearedKey ? '已切换服务商，为防止密钥泄露已清空原 API Key，请重新填写并保存。' : '',
+      clearedKey ? 'error' : '',
+    );
     setTestStatus('');
   });
 
-  const mainSwitch = byId('enable_readme_translation');
-  mainSwitch?.addEventListener('change', async () => {
-    const checked = Boolean(mainSwitch.checked);
-    const candidateValues = { ...LAST_SAVED_VALUES, enable_readme_translation: checked };
+  const FEATURE_SWITCH_SPECS = [
+    {
+      id: 'enable_readme_translation',
+      label: 'README 翻译',
+      enableMessage: 'README 翻译已开启。高级功能默认关闭，可按需手动开启。',
+      disableMessage: 'README 翻译已关闭。',
+      resetAdvancedOnEnable: true,
+    },
+    {
+      id: 'enable_issue_pr_translation',
+      label: '正文翻译',
+      enableMessage: '正文翻译已开启并保存。进入 Issue、PR 或 Release 页面后，可手动翻译当前内容。',
+      disableMessage: '正文翻译已关闭并保存。',
+    },
+    {
+      id: 'enable_collaboration_helper',
+      label: '协作润色助手',
+      enableMessage: '协作润色助手已开启并保存。进入 Issue / PR / 讨论输入框，可使用“润色转为英文”。',
+      disableMessage: '协作润色助手已关闭并保存。',
+    },
+    {
+      id: 'enable_repo_tldr',
+      label: 'AI 速读胶囊',
+      enableMessage: '仓库首页 AI 速读胶囊已开启并保存。访问项目主页时可一键速读。',
+      disableMessage: '仓库首页 AI 速读胶囊已关闭并保存。',
+    },
+  ];
 
-    if (checked) {
-      const ruled = enforceFeatureSwitchRules(candidateValues, {
-        requireApiConfig: true,
-        resetAdvancedWhenEnable: true,
+  const syncSwitchInputsFromSaved = () => {
+    ['enable_readme_translation', 'enable_issue_pr_translation', 'enable_collaboration_helper', 'enable_repo_tldr', ...ADVANCED_SWITCH_KEYS]
+      .forEach((key) => {
+        const el = byId(key);
+        if (el) el.checked = Boolean(LAST_SAVED_VALUES[key]);
       });
+    updateAdvancedSwitchUi(isAnyAiTranslationEnabled(LAST_SAVED_VALUES));
+  };
 
-      if (!ruled.ok) {
-        mainSwitch.checked = false;
-        updateAdvancedSwitchUi(false);
-        setStatus(ruled.message, 'error');
-        return;
-      }
+  FEATURE_SWITCH_SPECS.forEach(({ id, label, enableMessage, disableMessage, resetAdvancedOnEnable }) => {
+    const switchEl = byId(id);
+    switchEl?.addEventListener('change', () => enqueueSwitchWrite(async () => {
+      const checked = Boolean(switchEl.checked);
+      const candidateValues = { ...LAST_SAVED_VALUES, [id]: checked };
 
-      const savedConfig = getProviderConfig(LAST_SAVED_VALUES);
-      if (!savedConfig.ok) {
-        mainSwitch.checked = false;
-        updateAdvancedSwitchUi(false);
-        setStatus('请先在“翻译接口”中保存可用配置，再开启 README 翻译。', 'error');
-        return;
-      }
-
-      try {
-        const permission = await ensureProviderHostPermission(LAST_SAVED_VALUES, { request: false });
-        if (!permission.ok) {
-          mainSwitch.checked = false;
-          updateAdvancedSwitchUi(false);
-          setStatus(permission.message, 'error');
+      if (checked) {
+        const ruled = enforceFeatureSwitchRules(candidateValues, {
+          requireApiConfig: true,
+          resetAdvancedWhenEnable: Boolean(resetAdvancedOnEnable),
+        });
+        if (!ruled.ok) {
+          switchEl.checked = false;
+          updateAdvancedSwitchUi(isAnyAiTranslationEnabled(LAST_SAVED_VALUES));
+          setStatus(ruled.message, 'error');
           return;
         }
-      } catch (error) {
-        console.error(error);
-        mainSwitch.checked = false;
-        updateAdvancedSwitchUi(false);
-        setStatus('读取接口权限失败，请重新点击“保存设置”或“测试连通性”。', 'error');
+        try {
+          const permission = await ensureProviderHostPermission(LAST_SAVED_VALUES, { request: false });
+          if (!permission.ok) {
+            switchEl.checked = false;
+            updateAdvancedSwitchUi(isAnyAiTranslationEnabled(LAST_SAVED_VALUES));
+            setStatus(permission.message, 'error');
+            return;
+          }
+        } catch (error) {
+          console.error(error);
+          switchEl.checked = false;
+          updateAdvancedSwitchUi(isAnyAiTranslationEnabled(LAST_SAVED_VALUES));
+          setStatus('读取接口权限失败，请重新点击“保存设置”或“测试连通性”。', 'error');
+          return;
+        }
+
+        const patch = { [id]: true };
+        if (resetAdvancedOnEnable) {
+          ADVANCED_SWITCH_KEYS.forEach((key) => {
+            patch[key] = false;
+            const advEl = byId(key);
+            if (advEl) advEl.checked = false;
+          });
+        }
+        try {
+          updateAdvancedSwitchUi(true);
+          await savePartialValues(patch);
+          setStatus(enableMessage, 'success');
+        } catch (error) {
+          console.error(error);
+          syncSwitchInputsFromSaved();
+          setStatus(`保存${label}设置失败，请重试。`, 'error');
+        }
         return;
       }
 
-      try {
-        mainSwitch.checked = true;
+      const nextAfterDisable = { ...LAST_SAVED_VALUES, [id]: false };
+      const stillAnyEnabled = isAnyAiTranslationEnabled(nextAfterDisable);
+      const patch = { [id]: false };
+      if (!stillAnyEnabled) {
         ADVANCED_SWITCH_KEYS.forEach((key) => {
-          const input = byId(key);
-          if (input) input.checked = false;
+          patch[key] = false;
         });
-        updateAdvancedSwitchUi(true);
-        await savePartialValues({
-          enable_readme_translation: true,
-          readme_enable_token_record: false,
-          readme_enable_repo_cache: false,
-          readme_enable_progressive: false,
-          readme_enable_debug: false,
-        });
-        setStatus('README 翻译已开启。高级功能默认关闭，可按需手动开启。', 'success');
+      }
+      try {
+        updateAdvancedSwitchUi(stillAnyEnabled);
+        await savePartialValues(patch);
+        setStatus(
+          stillAnyEnabled ? disableMessage : `${disableMessage.replace(/。$/, '')}，相关高级开关已自动关闭。`,
+          'success',
+        );
       } catch (error) {
         console.error(error);
-        applyValues(LAST_SAVED_VALUES);
-        updateAdvancedSwitchUi(Boolean(LAST_SAVED_VALUES.enable_readme_translation));
-        setStatus('保存 README 翻译设置失败，请重试。', 'error');
+        syncSwitchInputsFromSaved();
+        setStatus(`保存${label}设置失败，请重试。`, 'error');
       }
-      return;
-    }
-
-    try {
-      mainSwitch.checked = false;
-      updateAdvancedSwitchUi(false);
-      await savePartialValues({
-        enable_readme_translation: false,
-        readme_enable_token_record: false,
-        readme_enable_repo_cache: false,
-        readme_enable_progressive: false,
-        readme_enable_debug: false,
-      });
-      setStatus('README 翻译已关闭，相关高级开关已自动关闭。', 'success');
-    } catch (error) {
-      console.error(error);
-      applyValues(LAST_SAVED_VALUES);
-      updateAdvancedSwitchUi(Boolean(LAST_SAVED_VALUES.enable_readme_translation));
-      setStatus('保存 README 翻译设置失败，请重试。', 'error');
-    }
+    }));
   });
 
-  const issuePrSwitch = byId('enable_issue_pr_translation');
-  issuePrSwitch?.addEventListener('change', async () => {
-    const checked = Boolean(issuePrSwitch.checked);
-
-    if (checked) {
-      const candidateValues = { ...LAST_SAVED_VALUES, enable_issue_pr_translation: true };
-      const ruled = enforceFeatureSwitchRules(candidateValues, { requireApiConfig: true });
-      if (!ruled.ok) {
-        issuePrSwitch.checked = false;
-        setStatus(ruled.message, 'error');
-        return;
-      }
-
-      const savedConfig = getProviderConfig(LAST_SAVED_VALUES);
-      if (!savedConfig.ok) {
-        issuePrSwitch.checked = false;
-        setStatus('请先在“翻译接口”中保存可用配置，再开启正文翻译。', 'error');
-        return;
-      }
-
-      try {
-        const permission = await ensureProviderHostPermission(LAST_SAVED_VALUES, { request: false });
-        if (!permission.ok) {
-          issuePrSwitch.checked = false;
-          setStatus(permission.message, 'error');
-          return;
-        }
-      } catch (error) {
-        console.error(error);
-        issuePrSwitch.checked = false;
-        setStatus('读取接口权限失败，请重新点击“保存设置”或“测试连通性”。', 'error');
-        return;
-      }
-
-      try {
-        await savePartialValues({ enable_issue_pr_translation: true });
-        setStatus('正文翻译已开启并保存。进入 Issue、PR 或 Release 页面后，可手动翻译当前内容。', 'success');
-      } catch (error) {
-        console.error(error);
-        issuePrSwitch.checked = Boolean(LAST_SAVED_VALUES.enable_issue_pr_translation);
-        setStatus('保存正文翻译设置失败，请重试。', 'error');
-      }
-      return;
-    }
-
-    try {
-      await savePartialValues({ enable_issue_pr_translation: false });
-      setStatus('正文翻译已关闭并保存。', 'success');
-    } catch (error) {
-      console.error(error);
-      issuePrSwitch.checked = Boolean(LAST_SAVED_VALUES.enable_issue_pr_translation);
-      setStatus('保存正文翻译设置失败，请重试。', 'error');
-    }
-  });
-
-  const collabSwitch = byId('enable_collaboration_helper');
-  collabSwitch?.addEventListener('change', async () => {
-    const checked = Boolean(collabSwitch.checked);
-
-    if (checked) {
-      const candidateValues = { ...LAST_SAVED_VALUES, enable_collaboration_helper: true };
-      const ruled = enforceFeatureSwitchRules(candidateValues, { requireApiConfig: true });
-      if (!ruled.ok) {
-        collabSwitch.checked = false;
-        setStatus(ruled.message, 'error');
-        return;
-      }
-
-      const savedConfig = getProviderConfig(LAST_SAVED_VALUES);
-      if (!savedConfig.ok) {
-        collabSwitch.checked = false;
-        setStatus('请先在“翻译接口”中保存可用配置，再开启协作润色助手。', 'error');
-        return;
-      }
-
-      try {
-        const permission = await ensureProviderHostPermission(LAST_SAVED_VALUES, { request: false });
-        if (!permission.ok) {
-          collabSwitch.checked = false;
-          setStatus(permission.message, 'error');
-          return;
-        }
-      } catch (error) {
-        console.error(error);
-        collabSwitch.checked = false;
-        setStatus('读取接口权限失败，请重新点击“保存设置”或“测试连通性”。', 'error');
-        return;
-      }
-
-      try {
-        await savePartialValues({ enable_collaboration_helper: true });
-        setStatus('协作润色助手已开启并保存。进入 Issue / PR / 讨论输入框，可使用“润色转为英文”。', 'success');
-      } catch (error) {
-        console.error(error);
-        collabSwitch.checked = Boolean(LAST_SAVED_VALUES.enable_collaboration_helper);
-        setStatus('保存协作润色设置失败，请重试。', 'error');
-      }
-      return;
-    }
-
-    try {
-      await savePartialValues({ enable_collaboration_helper: false });
-      setStatus('协作润色助手已关闭并保存。', 'success');
-    } catch (error) {
-      console.error(error);
-      collabSwitch.checked = Boolean(LAST_SAVED_VALUES.enable_collaboration_helper);
-      setStatus('保存协作润色设置失败，请重试。', 'error');
-    }
-  });
-
-  const tldrSwitch = byId('enable_repo_tldr');
-  tldrSwitch?.addEventListener('change', async () => {
-    const checked = Boolean(tldrSwitch.checked);
-
-    if (checked) {
-      const candidateValues = { ...LAST_SAVED_VALUES, enable_repo_tldr: true };
-      const ruled = enforceFeatureSwitchRules(candidateValues, { requireApiConfig: true });
-      if (!ruled.ok) {
-        tldrSwitch.checked = false;
-        setStatus(ruled.message, 'error');
-        return;
-      }
-
-      const savedConfig = getProviderConfig(LAST_SAVED_VALUES);
-      if (!savedConfig.ok) {
-        tldrSwitch.checked = false;
-        setStatus('请先在“翻译接口”中保存可用配置，再开启 AI 速读胶囊。', 'error');
-        return;
-      }
-
-      try {
-        const permission = await ensureProviderHostPermission(LAST_SAVED_VALUES, { request: false });
-        if (!permission.ok) {
-          tldrSwitch.checked = false;
-          setStatus(permission.message, 'error');
-          return;
-        }
-      } catch (error) {
-        console.error(error);
-        tldrSwitch.checked = false;
-        setStatus('读取接口权限失败，请重新点击“保存设置”或“测试连通性”。', 'error');
-        return;
-      }
-
-      try {
-        await savePartialValues({ enable_repo_tldr: true });
-        setStatus('仓库首页 AI 速读胶囊已开启并保存。访问项目主页时可一键速读。', 'success');
-      } catch (error) {
-        console.error(error);
-        tldrSwitch.checked = Boolean(LAST_SAVED_VALUES.enable_repo_tldr);
-        setStatus('保存 AI 速读设置失败，请重试。', 'error');
-      }
-      return;
-    }
-
-    try {
-      await savePartialValues({ enable_repo_tldr: false });
-      setStatus('仓库首页 AI 速读胶囊已关闭并保存。', 'success');
-    } catch (error) {
-      console.error(error);
-      tldrSwitch.checked = Boolean(LAST_SAVED_VALUES.enable_repo_tldr);
-      setStatus('保存 AI 速读设置失败，请重试。', 'error');
-    }
-  });
+  const closeAllTips = () => {
+    document.querySelectorAll('.feature-tip-trigger.is-open').forEach((el) => {
+      el.classList.remove('is-open');
+      el.setAttribute('aria-expanded', 'false');
+    });
+  };
 
   document.querySelectorAll('.feature-tip-trigger').forEach((btn) => {
     btn.addEventListener('click', (event) => {
       event.preventDefault();
       event.stopPropagation();
       const wasOpen = btn.classList.contains('is-open');
-      document.querySelectorAll('.feature-tip-trigger.is-open').forEach((el) => {
-        el.classList.remove('is-open');
-      });
+      closeAllTips();
       if (!wasOpen) {
         btn.classList.add('is-open');
+        btn.setAttribute('aria-expanded', 'true');
       }
     });
   });
 
   document.addEventListener('click', (event) => {
     if (!event.target.closest('.feature-tip-trigger')) {
-      document.querySelectorAll('.feature-tip-trigger.is-open').forEach((el) => {
-        el.classList.remove('is-open');
-      });
+      closeAllTips();
+    }
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      closeAllTips();
     }
   });
 
   ADVANCED_SWITCH_KEYS.forEach((key) => {
-    byId(key)?.addEventListener('change', () => {
-      if (!byId('enable_readme_translation')?.checked) {
-        const el = byId(key);
-        if (el) el.checked = false;
-        setStatus('请先开启 README 翻译。', 'error');
+    const input = byId(key);
+    input?.addEventListener('change', () => enqueueSwitchWrite(async () => {
+      const nextChecked = Boolean(input.checked);
+      if (!isAnyAiTranslationEnabled(LAST_SAVED_VALUES)) {
+        input.checked = false;
+        setStatus('请先开启任意一项翻译或 AI 增强功能。', 'error');
+        return;
       }
-    });
+      try {
+        await savePartialValues({ [key]: nextChecked });
+        setStatus(nextChecked ? '高级设置已开启并保存。' : '高级设置已关闭并保存。', 'success');
+      } catch (error) {
+        console.error(error);
+        input.checked = Boolean(LAST_SAVED_VALUES[key]);
+        setStatus('保存高级设置失败，请重试。', 'error');
+      }
+    }));
   });
 
   byId('settingsForm')?.addEventListener('submit', async (event) => {
@@ -1495,9 +1473,10 @@ function bindEvents() {
 
       applyValues(ruled.values);
       await saveValues(ruled.values);
+      setTestStatus('');
       setStatus(
         providerConfig.ok
-          ? '设置已保存。接口域名权限已就绪，可点击“测试连通性”进一步验证。'
+          ? '设置已保存，接口域名权限已就绪。'
           : '设置已保存。',
         'success',
       );
@@ -1507,8 +1486,6 @@ function bindEvents() {
     }
   });
 
-  const testButton = byId('testConnection');
-  let testConnectionSeq = 0;
   testButton?.addEventListener('click', async () => {
     const requestSeq = ++testConnectionSeq;
     try {
@@ -1524,7 +1501,10 @@ function bindEvents() {
       }
       const message = await testProviderConnection(values);
       if (requestSeq !== testConnectionSeq) return;
-      setTestStatus(`测试成功：${message}`, 'success');
+      const unsavedSuffix = hasUnsavedApiChanges(values)
+        ? '请点击右侧“保存设置”使其生效。'
+        : '当前配置已保存生效。';
+      setTestStatus(`测试成功：${message} ${unsavedSuffix}`, 'success');
     } catch (error) {
       if (requestSeq !== testConnectionSeq) return;
       console.error(error);
@@ -1538,10 +1518,16 @@ function bindEvents() {
 
   document.querySelectorAll('[data-reset-readme-defaults]').forEach((button) => {
     button.addEventListener('click', async () => {
+      if (typeof confirm === 'function' && !confirm('确定要恢复所有内容翻译与接口设置为默认值吗？这将清空已保存的 API Key。')) {
+        return;
+      }
       try {
+        testConnectionSeq += 1;
+        if (testButton) testButton.disabled = false;
         await chrome.storage.sync.set({ ...DEFAULTS });
         LAST_SAVED_VALUES = { ...DEFAULTS };
         applyValues({ ...DEFAULTS });
+        setTestStatus('');
         setStatus('内容翻译设置已恢复默认值。', 'success');
       } catch (error) {
         console.error(error);
@@ -1610,21 +1596,37 @@ function bindEvents() {
 
   chrome.storage.onChanged.addListener((changes, areaName) => {
     if (areaName === 'sync') {
-      const changedKeys = Object.keys(changes);
-      if (!changedKeys.some((key) => key in DEFAULTS)) return;
+      const changedKeys = Object.keys(changes).filter((key) => key in DEFAULTS);
+      if (!changedKeys.length) return;
 
       const nextValues = { ...LAST_SAVED_VALUES };
       changedKeys.forEach((key) => {
-        if (!(key in DEFAULTS)) return;
         const nextValue = Object.hasOwn(changes[key], 'newValue') && changes[key].newValue !== undefined
           ? changes[key].newValue
           : DEFAULTS[key];
         nextValues[key] = nextValue;
-        LAST_SAVED_VALUES[key] = nextValue;
       });
 
       const ruled = enforceFeatureSwitchRules(nextValues, { requireApiConfig: false });
-      applyValues(ruled.values);
+      LAST_SAVED_VALUES = { ...ruled.values };
+
+      // 仅按变更键局部回写 DOM，避免全量 applyValues 覆盖用户未保存的接口配置草稿
+      changedKeys.forEach((key) => {
+        const el = byId(key);
+        if (!el) return;
+        const val = LAST_SAVED_VALUES[key];
+        if (el.type === 'checkbox') el.checked = Boolean(val);
+        else el.value = typeof val === 'string' ? val : '';
+      });
+      if (changedKeys.includes('readme_provider')) {
+        refreshProviderPanel(LAST_SAVED_VALUES.readme_provider || DEFAULTS.readme_provider);
+      }
+      ['enable_readme_translation', 'enable_issue_pr_translation', 'enable_collaboration_helper', 'enable_repo_tldr', ...ADVANCED_SWITCH_KEYS]
+        .forEach((switchKey) => {
+          const el = byId(switchKey);
+          if (el) el.checked = Boolean(LAST_SAVED_VALUES[switchKey]);
+        });
+      updateAdvancedSwitchUi(isAnyAiTranslationEnabled(LAST_SAVED_VALUES));
       return;
     }
 
@@ -1642,7 +1644,8 @@ function bindEvents() {
 
 document.addEventListener('DOMContentLoaded', () => {
   bindEvents();
-  setActiveTab('features');
+  const hashTab = String(window.location?.hash || '').replace(/^#/, '');
+  setActiveTab(hashTab || 'features');
   Promise.all([loadValues(), refreshRecordsView()]).catch((error) => {
     console.error(error);
     setStatus('设置加载失败。', 'error');

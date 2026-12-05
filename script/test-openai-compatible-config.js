@@ -284,10 +284,65 @@ for (const browser of ['chrome', 'edge', 'firefox']) {
   assert.equal(indexProviderPayload.stream, false);
   assert.equal(indexProviderPayload.chat_template_kwargs?.enable_thinking, false);
 
+  // 火山方舟、Kimi 国内站、custom relay 按 provider 匹配，以及 o3/gpt-5 移除 temperature
+  const arkPayload = { model: 'doubao-seed-1-6-flash-250615', messages: [], temperature: 0.2 };
+  context.applyOpenAiCompatibleRequestOptions(arkPayload, {
+    provider: 'volcengine',
+    url: 'https://ark.cn-beijing.volces.com/api/v3/chat/completions',
+    model: 'doubao-seed-1-6-flash-250615',
+  });
+  assert.equal(arkPayload.thinking?.type, 'disabled');
+
+  const moonshotCnPayload = { model: 'kimi-k2.6', messages: [] };
+  context.applyOpenAiCompatibleRequestOptions(moonshotCnPayload, {
+    url: 'https://api.moonshot.cn/v1/chat/completions',
+    model: 'kimi-k2.6',
+  });
+  assert.equal(moonshotCnPayload.thinking?.type, 'disabled');
+
+  const relayDeepSeekPayload = { model: 'deepseek-chat', messages: [] };
+  context.applyOpenAiCompatibleRequestOptions(relayDeepSeekPayload, {
+    provider: 'deepseek',
+    url: 'https://relay.example.com/v1/chat/completions',
+    model: 'deepseek-chat',
+  });
+  assert.equal(relayDeepSeekPayload.thinking?.type, 'disabled');
+
+  const reasoningOpenAiPayload = { model: 'o3-mini', messages: [], temperature: 0.1 };
+  context.applyOpenAiCompatibleRequestOptions(reasoningOpenAiPayload, {
+    provider: 'openai',
+    url: 'https://api.openai.com/v1/chat/completions',
+    model: 'o3-mini',
+  });
+  assert.equal(reasoningOpenAiPayload.temperature, undefined, 'o1/o3/o4/gpt-5 不应发送 temperature');
+
   assert.match(contentCode, /function stripOpenAiReasoningBlocks/);
   assert.match(contentCode, /<think>\[\\s\\S\]\*\?<\\\/think>/);
   assert.match(contentCode, /function translateWithQwenMt/);
   assert.match(contentCode, /translation_options/);
 }
+
+// 验证推理块剥离、fenced JSON 数组提取以及 thinking 内容块过滤
+const parserCtx = {
+  console, URL, crypto: { randomUUID: () => 'u' },
+  createRecoverableTranslationError: (msg) => Object.assign(new Error(msg), { recoverable: true }),
+};
+vm.runInNewContext(
+  fs.readFileSync(path.resolve(__dirname, '../chrome/src/core/utils.js'), 'utf8') + '\n'
+  + fs.readFileSync(path.resolve(__dirname, '../chrome/src/providers/cloud-translators.js'), 'utf8'),
+  parserCtx,
+);
+assert.equal(
+  parserCtx.stripOpenAiReasoningBlocks('<thought>plan</thought>\n<reasoning>step</reasoning>\n<think>inner</think>["译文"]'),
+  '["译文"]',
+);
+assert.deepEqual(
+  Array.from(parserCtx.parseOpenAiArray('说明 [1]:\n```json\n["第一条"]\n```', 1)),
+  ['第一条'],
+);
+assert.equal(
+  parserCtx.normalizeTranslationText([{ type: 'thinking', text: 'internal' }, { type: 'text', text: '最终译文' }]),
+  '最终译文',
+);
 
 console.log('OpenAI compatible config tests passed.');

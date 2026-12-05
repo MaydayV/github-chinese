@@ -123,7 +123,7 @@
         PROGRESSIVE_GROUP_SIZE: 16,
         OPENAI_PROGRESSIVE_GROUP_SIZE: 8,
         TRANSLATION_CONCURRENCY: 3,
-        DEBOUNCE_MS: 700,
+        DEBOUNCE_MS: 300,
         RECORD_MAX_ENTRIES: 200,
         DEBUG_LOG_MAX_ENTRIES: 40,
         DEBUG_EVENT_MAX_ENTRIES: 240,
@@ -173,6 +173,8 @@
         stateByElement: new WeakMap(),
         isApplyingTranslation: false,
         domMutationGuardDepth: 0,
+        activeRoot: null,
+        firstScheduledAt: 0,
         translationCache: new Map(),
         preservedCache: new Set(),
         repoCacheMap: new Map(),
@@ -210,6 +212,7 @@
 
     let pageConfig = {};
     let scheduleReactGlobalNavRefresh = () => {};
+    let scheduleReactGlobalNavPortals = () => {};
     let refreshPageObserver = () => {};
     let refreshHydrationObserver = () => {};
     let historyRefreshTimer = null;

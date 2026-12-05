@@ -80,6 +80,11 @@
         const preferSingleItem = !!options.preferSingleItem;
         const debugContext = options.debugContext || null;
         const debugPhase = options.debugPhase || 'provider';
+        const isCancelled = () => typeof options.shouldCancel === 'function' && Boolean(options.shouldCancel());
+
+        if (isCancelled()) {
+            return { translatedMap, totalTokens: 0 };
+        }
 
         texts.forEach(text => {
             const cacheKey = `${providerConfig.signature}|${text}`;
@@ -97,11 +102,11 @@
             }
         });
 
-        const usesAiBatchLimits = AI_CHAT_PROVIDERS.includes(providerConfig.provider) || providerConfig.provider === 'qwen_mt';
-        const maxBatchItems = preferSingleItem
+        const usesAiBatchLimits = AI_CHAT_PROVIDERS.includes(providerConfig.provider);
+        const maxBatchItems = (preferSingleItem || providerConfig.provider === 'qwen_mt')
             ? 1
             : (usesAiBatchLimits ? README_CONFIG.OPENAI_MAX_BATCH_ITEMS : README_CONFIG.MAX_BATCH_ITEMS);
-        const maxBatchChars = preferSingleItem
+        const maxBatchChars = (preferSingleItem || providerConfig.provider === 'qwen_mt')
             ? Number.MAX_SAFE_INTEGER
             : (usesAiBatchLimits ? README_CONFIG.OPENAI_MAX_BATCH_CHARS : README_CONFIG.MAX_BATCH_CHARS);
         const requestedConcurrency = Number(options.concurrency);
@@ -121,6 +126,7 @@
             batches,
             batchConcurrency,
             async (batch, batchIndex) => {
+                if (isCancelled()) return 0;
                 const startedAt = Date.now();
                 addReadmeDebugEvent(debugContext, 'batch_start', {
                     batchPhase: debugPhase,
@@ -133,7 +139,7 @@
                 });
 
                 try {
-                    const batchResult = await translateBatchWithFallback(batch, providerConfig);
+                    const batchResult = await translateBatchWithFallback(batch, providerConfig, { shouldCancel: isCancelled });
                     const batchTranslations = batchResult.translations;
                     const degradedFlags = batchResult.degradedFlags || batch.map(() => false);
                     let translatedItems = 0;
@@ -142,6 +148,7 @@
                     const preservedItems = [];
 
                     for (let index = 0; index < batch.length; index += 1) {
+                        if (isCancelled()) break;
                         const text = batch[index];
                         const degraded = Boolean(degradedFlags[index]);
                         let translated = normalizeTranslationText(batchTranslations[index]);
@@ -151,7 +158,7 @@
                         if (!degraded && !isUsableTranslation(text, translated) && batch.length > 1) {
                             retryRan = true;
                             try {
-                                const retry = await translateBatchWithFallback([text], providerConfig);
+                                const retry = await translateBatchWithFallback([text], providerConfig, { shouldCancel: isCancelled });
                                 extraTokens += retry.tokens;
                                 retryDegraded = Boolean(retry.degradedFlags?.[0]);
                                 translated = normalizeTranslationText(retry.translations[0]);
@@ -212,6 +219,7 @@
                     throw error;
                 }
             },
+            { shouldCancel: isCancelled },
         );
         totalTokens = batchResults.reduce((sum, tokens) => sum + tokens, 0);
 
@@ -221,17 +229,18 @@
         };
     }
 
-    async function mapWithConcurrency(items, concurrency, worker) {
+    async function mapWithConcurrency(items, concurrency, worker, options = {}) {
         const values = Array.isArray(items) ? items : [];
         if (!values.length) return [];
 
-        const results = new Array(values.length);
+        const isCancelled = () => typeof options.shouldCancel === 'function' && Boolean(options.shouldCancel());
+        const results = new Array(values.length).fill(0);
         let nextIndex = 0;
         let aborted = false;
         const workerCount = Math.min(values.length, Math.max(1, Number(concurrency) || 1));
 
         const runWorker = async () => {
-            while (!aborted) {
+            while (!aborted && !isCancelled()) {
                 const index = nextIndex;
                 nextIndex += 1;
                 if (index >= values.length) return;
@@ -266,8 +275,40 @@
             || /UNEXPECTED_EOF_WHILE_READING|ECONNRESET/i.test(message);
     }
 
+    function isRateLimitError(error) {
+        if (!error || (typeof isExtensionContextInvalidatedError === 'function' && isExtensionContextInvalidatedError(error))) {
+            return false;
+        }
+        const message = String(error?.message || error || '');
+        if (/HTML 页面/.test(message)) return false;
+        return error?.status === 429 || /\(\s*429\b/.test(message);
+    }
+
+    function getRetryDelayMs(error, retriesRemaining, defaultDelayMs) {
+        const retryAfterRaw = String(error?.retryAfter || '').trim();
+        if (/^\d+(?:\.\d+)?$/.test(retryAfterRaw)) {
+            const ms = Math.round(Number(retryAfterRaw) * 1000);
+            if (Number.isFinite(ms) && ms > 0) {
+                return Math.min(5000, Math.max(250, ms));
+            }
+        }
+        if (isRateLimitError(error)) {
+            return retriesRemaining >= 2 ? 500 : 1200;
+        }
+        return defaultDelayMs;
+    }
+
     async function translateBatchWithFallback(batch, providerConfig, options = {}) {
+        const isCancelled = () => typeof options.shouldCancel === 'function' && Boolean(options.shouldCancel());
         const gatewayRetriesLeft = Number.isInteger(options.gatewayRetriesLeft) ? options.gatewayRetriesLeft : 1;
+        const rateLimitRetriesLeft = Number.isInteger(options.rateLimitRetriesLeft) ? options.rateLimitRetriesLeft : 2;
+        if (isCancelled()) {
+            return {
+                translations: batch.slice(),
+                degradedFlags: batch.map(() => true),
+                tokens: 0,
+            };
+        }
         try {
             const result = await translateBatch(batch, providerConfig);
             const translations = result?.translations;
@@ -284,15 +325,28 @@
                 tokens,
             };
         } catch (error) {
-            if (gatewayRetriesLeft > 0 && isTransientGatewayError(error)) {
-                const waitMs = 350;
-                const delayFn = (typeof window !== 'undefined' && typeof window.setTimeout === 'function')
-                    ? window.setTimeout.bind(window)
-                    : setTimeout;
-                await new Promise((resolve) => delayFn(resolve, waitMs));
-                return translateBatchWithFallback(batch, providerConfig, {
-                    gatewayRetriesLeft: gatewayRetriesLeft - 1,
-                });
+            if (!isCancelled()) {
+                const canRetryRateLimit = rateLimitRetriesLeft > 0 && isRateLimitError(error);
+                const canRetryGateway = gatewayRetriesLeft > 0 && isTransientGatewayError(error);
+                if (canRetryRateLimit || canRetryGateway) {
+                    const waitMs = getRetryDelayMs(error, rateLimitRetriesLeft, 350);
+                    const delayFn = (typeof window !== 'undefined' && typeof window.setTimeout === 'function')
+                        ? window.setTimeout.bind(window)
+                        : setTimeout;
+                    await new Promise((resolve) => delayFn(resolve, waitMs));
+                    if (isCancelled()) {
+                        return {
+                            translations: batch.slice(),
+                            degradedFlags: batch.map(() => true),
+                            tokens: 0,
+                        };
+                    }
+                    return translateBatchWithFallback(batch, providerConfig, {
+                        shouldCancel: options.shouldCancel,
+                        gatewayRetriesLeft: canRetryGateway ? gatewayRetriesLeft - 1 : gatewayRetriesLeft,
+                        rateLimitRetriesLeft: canRetryRateLimit ? rateLimitRetriesLeft - 1 : rateLimitRetriesLeft,
+                    });
+                }
             }
 
             const isAiProvider = AI_CHAT_PROVIDERS.includes(providerConfig.provider) || providerConfig.provider === 'qwen_mt';
@@ -305,7 +359,7 @@
 
             // 单条仍失败：降级为原文占位（交由上层单条重试与补翻译 pass 处理），
             // 关键是让二分中已翻好的兄弟条目不再被一条坏内容连坐丢失。
-            if (batch.length <= 1) {
+            if (batch.length <= 1 || isCancelled()) {
                 return {
                     translations: batch.slice(),
                     degradedFlags: batch.map(() => true),
@@ -316,8 +370,8 @@
             // OpenAI 兼容接口在部分平台上会因 JSON 输出不稳定导致整批失败，二分缩小坏条目的影响范围。
             const parentTokens = Math.max(0, Number(error?.tokens) || 0);
             const midpoint = Math.ceil(batch.length / 2);
-            const left = await translateBatchWithFallback(batch.slice(0, midpoint), providerConfig);
-            const right = await translateBatchWithFallback(batch.slice(midpoint), providerConfig);
+            const left = await translateBatchWithFallback(batch.slice(0, midpoint), providerConfig, { shouldCancel: options.shouldCancel });
+            const right = await translateBatchWithFallback(batch.slice(midpoint), providerConfig, { shouldCancel: options.shouldCancel });
             return {
                 translations: [...left.translations, ...right.translations],
                 degradedFlags: [...left.degradedFlags, ...right.degradedFlags],

@@ -1069,6 +1069,73 @@ async function runReadmePipelineTests() {
   for (const plainWord of ['slug', 'try', 'by', 'overview', 'install']) {
     assert.strictEqual(isPlausiblePreservedText(plainWord), false, `普通英文单词 ${plainWord} 不应被误判为技术缩写`);
   }
+
+  // 20. shouldCancel 应立即中止后续未开始的翻译批次；429 重试应尊重 Retry-After
+  let cancelAfterFirstBatch = false;
+  const cancelledBatchCalls = [];
+  sandbox.translateBatch = async (batch) => {
+    cancelledBatchCalls.push(batch.slice());
+    cancelAfterFirstBatch = true;
+    return { translations: batch.map((t) => `译:${t}`), tokens: 10 };
+  };
+  await sandbox.translateTextsWithProvider(
+    ['Line 1', 'Line 2'],
+    { ...providerConfig, maxBatchItems: 1, maxBatchChars: 100 },
+    { shouldCancel: () => cancelAfterFirstBatch },
+  );
+  assert.strictEqual(cancelledBatchCalls.length, 1, 'shouldCancel 为 true 时应跳过剩余未执行批次');
+
+  const delayCalls = [];
+  const origWinTimeout = sandbox.window.setTimeout;
+  sandbox.window.setTimeout = (fn, ms, ...args) => {
+    delayCalls.push(ms);
+    return origWinTimeout(fn, 0, ...args);
+  };
+  let rateLimitAttempts = 0;
+  sandbox.translateBatch = async () => {
+    rateLimitAttempts += 1;
+    if (rateLimitAttempts === 1) {
+      const err = new Error('翻译请求失败 (429 Too Many Requests)');
+      err.status = 429;
+      err.retryAfter = '0.6';
+      throw err;
+    }
+    return { translations: ['限流恢复'], tokens: 15 };
+  };
+  try {
+    const rateLimitRes = await sandbox.translateBatchWithFallback(['Rate limited item'], providerConfig);
+    assert.strictEqual(rateLimitAttempts, 2);
+    assert.strictEqual(delayCalls[0], 600, 'HTTP 429 重试应尊重 Retry-After 秒数');
+    assert.deepStrictEqual(Array.from(rateLimitRes.translations), ['限流恢复']);
+  } finally {
+    sandbox.window.setTimeout = origWinTimeout;
+  }
+
+  // 21. sanitizeCachedHtmlTree 应剥离 <include-fragment>/<animate>/<set>/<foreignobject> 与裸 data-turbo
+  const makeTag = (tagName, attrs = []) => ({
+    tagName,
+    attrs: attrs.slice(),
+    removed: false,
+    get attributes() { return this.attrs; },
+    remove() { this.removed = true; },
+    hasAttribute(n) { return this.attrs.some((a) => a.name.toLowerCase() === n.toLowerCase()); },
+    getAttribute(n) { return this.attrs.find((a) => a.name.toLowerCase() === n.toLowerCase())?.value ?? null; },
+    removeAttribute(n) { this.attrs = this.attrs.filter((a) => a.name.toLowerCase() !== n.toLowerCase()); },
+  });
+  const fragNode = makeTag('INCLUDE-FRAGMENT');
+  const animateNode = makeTag('ANIMATE');
+  const foreignObjNode = makeTag('FOREIGNOBJECT');
+  const turboDiv = makeTag('DIV', [{ name: 'data-turbo', value: 'false' }, { name: 'class', value: 'box' }]);
+  sandbox.sanitizeCachedHtmlTree({
+    querySelectorAll: (sel) => (sel === '*'
+      ? [fragNode, animateNode, foreignObjNode, turboDiv]
+      : [fragNode, animateNode, foreignObjNode]),
+  });
+  assert.strictEqual(fragNode.removed, true);
+  assert.strictEqual(animateNode.removed, true);
+  assert.strictEqual(foreignObjNode.removed, true);
+  assert.strictEqual(turboDiv.hasAttribute('data-turbo'), false, 'sanitizeCachedHtmlTree 应移除裸 data-turbo 属性');
+  assert.strictEqual(turboDiv.hasAttribute('class'), true);
 }
 
 runReadmePipelineTests()

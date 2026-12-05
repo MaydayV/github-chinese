@@ -267,6 +267,34 @@
     function injectIssuePrControlStyles() {
         if (document.getElementById('ghcn-discussion-translate-style')) return;
 
+        const renderDarkScopeCss = (scopes, indent = '            ') => {
+            const s = (target) => scopes.map((scope) => `${scope} ${target}`).join(`,\n${indent}`);
+            return `
+${indent}${s('.ghcn-discussion-translate-btn')} {
+${indent}    background-color: var(--button-default-bgColor-rest, #21262d);
+${indent}    border-color: var(--button-default-borderColor-rest, rgba(240, 246, 252, 0.1));
+${indent}    color: var(--button-default-fgColor-rest, #c9d1d9);
+${indent}}
+${indent}${s('.ghcn-discussion-translate-btn:hover')} {
+${indent}    background-color: var(--button-default-bgColor-hover, #30363d);
+${indent}    border-color: var(--button-default-borderColor-hover, #8b949e);
+${indent}    color: var(--button-default-fgColor-rest, #ffffff);
+${indent}}
+${indent}${s('.ghcn-discussion-translation-panel')} {
+${indent}    background: var(--bgColor-muted, #161b22) !important;
+${indent}    border: 1px solid var(--borderColor-default, #30363d) !important;
+${indent}    border-left: 3px solid var(--borderColor-accent-emphasis, #1f6feb) !important;
+${indent}    color: var(--fgColor-default, #e6edf3) !important;
+${indent}}
+${indent}${s('.ghcn-discussion-translation-panel blockquote')} {
+${indent}    color: var(--fgColor-muted, #848d97) !important;
+${indent}    border-left-color: var(--borderColor-default, #30363d) !important;
+${indent}}
+${indent}${s('.ghcn-discussion-translation-panel hr')} {
+${indent}    background-color: var(--borderColor-default, #30363d) !important;
+${indent}}`;
+        };
+
         const style = document.createElement('style');
         style.id = 'ghcn-discussion-translate-style';
         style.textContent = `
@@ -336,28 +364,10 @@
                 color: var(--fgColor-muted, #656d76);
                 border-left: 0.25em solid var(--borderColor-default, #d0d7de);
             }
-            [data-color-mode="dark"] .ghcn-discussion-translate-btn {
-                background-color: var(--button-default-bgColor-rest, #21262d);
-                border-color: var(--button-default-borderColor-rest, rgba(240, 246, 252, 0.1));
-                color: var(--button-default-fgColor-rest, #c9d1d9);
+${renderDarkScopeCss(['[data-color-mode="dark"]', '[data-color-mode="light"][data-light-theme*="dark"]'])}
+            @media (prefers-color-scheme: dark) {${renderDarkScopeCss(['[data-color-mode="auto"]:not([data-dark-theme*="light"])'], '                ')}
             }
-            [data-color-mode="dark"] .ghcn-discussion-translate-btn:hover {
-                background-color: var(--button-default-bgColor-hover, #30363d);
-                border-color: var(--button-default-borderColor-hover, #8b949e);
-                color: var(--button-default-fgColor-rest, #ffffff);
-            }
-            [data-color-mode="dark"] .ghcn-discussion-translation-panel {
-                background: var(--bgColor-muted, #161b22) !important;
-                border: 1px solid var(--borderColor-default, #30363d) !important;
-                border-left: 3px solid var(--borderColor-accent-emphasis, #1f6feb) !important;
-                color: var(--fgColor-default, #e6edf3) !important;
-            }
-            [data-color-mode="dark"] .ghcn-discussion-translation-panel blockquote {
-                color: var(--fgColor-muted, #848d97) !important;
-                border-left-color: var(--borderColor-default, #30363d) !important;
-            }
-            [data-color-mode="dark"] .ghcn-discussion-translation-panel hr {
-                background-color: var(--borderColor-default, #30363d) !important;
+            @media (prefers-color-scheme: light) {${renderDarkScopeCss(['[data-color-mode="auto"][data-light-theme*="dark"]'], '                ')}
             }
             .ghcn-discussion-translation-panel[hidden],
             [data-ghcn-discussion-hidden="true"] {
@@ -749,7 +759,7 @@
                         return false;
                     }
                     const groupTexts = [...new Set(groups[index].map(task => task.normalizedText))];
-                    const { translatedMap, totalTokens: groupTokens } = await translateTextsWithProvider(groupTexts, providerConfig);
+                    const { translatedMap, totalTokens: groupTokens } = await translateTextsWithProvider(groupTexts, providerConfig, { shouldCancel: () => !isRunValid() });
                     if (!isRunValid()) {
                         if (isCurrentRun()) restoreIssuePrBody(item);
                         return false;
@@ -762,7 +772,7 @@
                     }
                 }
             } else {
-                const { translatedMap, totalTokens: tokens } = await translateTextsWithProvider(uniqueTexts, providerConfig);
+                const { translatedMap, totalTokens: tokens } = await translateTextsWithProvider(uniqueTexts, providerConfig, { shouldCancel: () => !isRunValid() });
                 if (!isRunValid()) {
                     if (isCurrentRun()) restoreIssuePrBody(item);
                     return false;

@@ -9,6 +9,7 @@ const assert = require('assert');
 for (const browser of ['chrome', 'edge', 'firefox']) {
   const optionsHtml = fs.readFileSync(path.resolve(__dirname, `../${browser}/options/options.html`), 'utf8');
   assert.match(optionsHtml, /<form[^>]*\bid="settingsForm"[^>]*\bnovalidate\b/, `${browser} settingsForm 应声明 novalidate`);
+  assert.doesNotMatch(optionsHtml, /<label\b[^>]*class="[^"]*\bswitch-row\b[^"]*"[^>]*>[\s\S]*?<button\b/i, `${browser} 开关行不得在 <label> 内嵌套 <button>`);
 }
 
 const optionsPath = path.resolve(__dirname, '../chrome/options/options.js');
@@ -451,6 +452,45 @@ async function testOptionsFormStateAndUrlCollection() {
   assert.strictEqual(sandbox.formatRecordProviderLabel('deepseek'), 'DeepSeek');
   assert.strictEqual(sandbox.formatRecordProviderLabel(''), '未知');
   assert.strictEqual(sandbox.formatRecordProviderLabel('custom_gateway'), 'custom_gateway');
+
+  // 7. 跨域名切换 AI 服务商应自动清空旧 API Key；本地 sync 局部变更不得覆盖未保存密钥草稿
+  syncStore.readme_provider = 'deepseek';
+  syncStore.readme_openai_api_url = 'https://api.deepseek.com';
+  syncStore.readme_openai_api_key = 'sk-deepseek-secret';
+  await sandbox.loadValues();
+  inputs.readme_provider.value = 'openai';
+  await inputs.readme_provider.dispatch('change');
+  assert.strictEqual(inputs.readme_openai_api_url.value, 'https://api.openai.com/v1');
+  assert.strictEqual(inputs.readme_openai_api_key.value, '', '跨域名切换服务商后应自动清空旧 API Key');
+
+  inputs.readme_openai_api_key.value = 'sk-unsaved-draft-keep';
+  listeners[0]({ readme_enable_repo_cache: { newValue: true } }, 'sync');
+  assert.strictEqual(inputs.readme_openai_api_key.value, 'sk-unsaved-draft-keep', '外部局部 sync 变更不应覆盖未保存密钥草稿');
+  assert.strictEqual(inputs.readme_enable_repo_cache.checked, true);
+
+  // 8. 仅启用 AI 速读胶囊时，高级开关（如缓存）应保留启用能力
+  const tldrOnlyRule = enforceFeatureSwitchRules({
+    enable_readme_translation: false,
+    enable_issue_pr_translation: false,
+    enable_collaboration_helper: false,
+    enable_repo_tldr: true,
+    readme_enable_repo_cache: true,
+    readme_provider: 'index_translate',
+    readme_index_translate_api_url: 'http://127.0.0.1:8080/v1',
+    readme_index_translate_model: 'Index-Translate-35B-A3B',
+  }, { requireApiConfig: true });
+  assert.strictEqual(tldrOnlyRule.ok, true);
+  assert.strictEqual(tldrOnlyRule.values.readme_enable_repo_cache, true, '仅开启 AI 速读胶囊时不应误关仓库缓存');
+
+  // 9. hasUnsavedApiChanges 准确识别未保存的接口配置改动
+  syncStore.readme_provider = 'deepseek';
+  syncStore.readme_openai_api_url = 'https://api.deepseek.com';
+  syncStore.readme_openai_api_key = 'sk-saved-check';
+  syncStore.readme_openai_model = 'deepseek-flash';
+  await sandbox.loadValues();
+  assert.strictEqual(sandbox.hasUnsavedApiChanges(sandbox.collectValues()), false, '未改动表单时 hasUnsavedApiChanges 应为 false');
+  inputs.readme_openai_api_key.value = 'sk-dirty-check';
+  assert.strictEqual(sandbox.hasUnsavedApiChanges(sandbox.collectValues()), true, '修改表单密钥后 hasUnsavedApiChanges 应为 true');
 }
 
 testOptionsFormStateAndUrlCollection()

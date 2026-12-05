@@ -170,6 +170,7 @@
         const { translatedMap, totalTokens: tokens } = await translateTextsWithProvider(uniqueTexts, providerConfig, {
             debugContext,
             debugPhase: 'about',
+            shouldCancel: () => !isAboutRunValid(),
         });
         totalTokens = tokens;
         if (!isAboutRunValid()) return 0;
@@ -426,9 +427,10 @@
         }
     }
 
-    function pushReadmeDomMutationGuard() {
+    function pushReadmeDomMutationGuard(targetRoot = null) {
         readmeRuntime.domMutationGuardDepth += 1;
         readmeRuntime.isApplyingTranslation = true;
+        if (targetRoot) readmeRuntime.activeRoot = targetRoot;
     }
 
     function popReadmeDomMutationGuard() {
@@ -437,13 +439,14 @@
             window.setTimeout(() => {
                 if (readmeRuntime.domMutationGuardDepth === 0) {
                     readmeRuntime.isApplyingTranslation = false;
+                    readmeRuntime.activeRoot = null;
                 }
             }, 0);
         }
     }
 
-    function withReadmeDomMutationGuard(callback) {
-        pushReadmeDomMutationGuard();
+    function withReadmeDomMutationGuard(callback, targetRoot = null) {
+        pushReadmeDomMutationGuard(targetRoot);
         try {
             return callback();
         } finally {
@@ -536,7 +539,7 @@
     function sanitizeCachedHtmlTree(root) {
         if (!root || typeof root.querySelectorAll !== 'function') return;
 
-        root.querySelectorAll('script, style, iframe, object, embed, form, base, meta, link, template, turbo-frame, turbo-stream')
+        root.querySelectorAll('script, style, iframe, object, embed, form, base, meta, link, template, turbo-frame, turbo-stream, include-fragment, animate, set, animatetransform, foreignobject')
             .forEach((node) => node.remove());
 
         const baseHref = typeof window !== 'undefined' && window.location?.href
@@ -550,10 +553,7 @@
                     if (/^on/i.test(attrName)
                         || attrName === 'srcdoc'
                         || attrName === 'formaction'
-                        || attrName.startsWith('data-turbo-')
-                        || attrName === 'data-action'
-                        || attrName === 'data-remote'
-                        || attrName === 'data-method') {
+                        || /^data-(?:turbo(?:$|[-_])|action$|remote$|method$)/i.test(attrName)) {
                         el.removeAttribute(attr.name);
                     }
                 }
@@ -622,11 +622,11 @@
     function applyReadmeHtml(readmeEl, html) {
         return withReadmeDomMutationGuard(() => {
             replaceElementChildrenFromHtml(readmeEl, html);
-        });
+        }, readmeEl);
     }
 
     function applyReadmeTextGroupTranslations(rootEl, tasksByText, texts, translatedMap) {
-        return withReadmeDomMutationGuard(() => applyTextGroupTranslations(rootEl, tasksByText, texts, translatedMap));
+        return withReadmeDomMutationGuard(() => applyTextGroupTranslations(rootEl, tasksByText, texts, translatedMap), rootEl);
     }
 
     function applyTaskTranslations(rootEl, tasks, translatedMap) {
@@ -645,7 +645,7 @@
     }
 
     function applyReadmeTaskTranslations(rootEl, tasks, translatedMap) {
-        return withReadmeDomMutationGuard(() => applyTaskTranslations(rootEl, tasks, translatedMap));
+        return withReadmeDomMutationGuard(() => applyTaskTranslations(rootEl, tasks, translatedMap), rootEl);
     }
 
     async function waitForNextPaint() {
@@ -672,12 +672,22 @@
     function scheduleReadmeTranslation(reason) {
         if (!FeatureSet.enable_extension) return;
 
+        const now = Date.now();
         if (readmeRuntime.timerId) {
+            if (reason === 'mutation'
+                && readmeRuntime.firstScheduledAt
+                && now - readmeRuntime.firstScheduledAt >= 600) {
+                return;
+            }
             window.clearTimeout(readmeRuntime.timerId);
+        } else {
+            readmeRuntime.firstScheduledAt = now;
         }
 
+        const immediate = reason === 'native:api' || reason === 'DOMContentLoaded' || reason === 'immediate';
         readmeRuntime.timerId = window.setTimeout(() => {
             readmeRuntime.timerId = 0;
+            readmeRuntime.firstScheduledAt = 0;
             runReadmeTranslation(reason).catch(err => {
                 if (isExtensionContextInvalidatedError(err)) {
                     console.info('[README翻译] 插件上下文已失效（插件已更新或重载），请刷新当前 GitHub 页面后继续使用。');
@@ -685,7 +695,7 @@
                 }
                 console.error('[README翻译] 执行失败:', err);
             });
-        }, README_CONFIG.DEBOUNCE_MS);
+        }, immediate ? 0 : README_CONFIG.DEBOUNCE_MS);
     }
 
     async function runReadmeTranslation(reason) {
@@ -996,7 +1006,7 @@
                         const { translatedMap, totalTokens: groupTokens } = await translateTextsWithProvider(
                             groupTexts,
                             providerConfig,
-                            { debugContext, debugPhase: passName, debugBatchIndex: index, concurrency: 1 },
+                            { debugContext, debugPhase: passName, debugBatchIndex: index, concurrency: 1, shouldCancel: () => !isRunValid() },
                         );
 
                         // 软导航与开关防重入校验：若网络请求期间用户已跳转、关闭开关或节点已卸载，安全放弃本次 DOM 回填
@@ -1024,7 +1034,7 @@
                 const { translatedMap, totalTokens: tokens } = await translateTextsWithProvider(
                     uniqueTexts,
                     providerConfig,
-                    { debugContext, debugPhase: passName, debugBatchIndex: 0 },
+                    { debugContext, debugPhase: passName, debugBatchIndex: 0, shouldCancel: () => !isRunValid() },
                 );
                 passTokens += tokens;
 
@@ -1080,7 +1090,7 @@
             const { translatedMap, totalTokens: retryTokens } = await translateTextsWithProvider(
                 retryTexts,
                 providerConfig,
-                { preferSingleItem: true, debugContext, debugPhase: `retry_${attempt + 1}` },
+                { preferSingleItem: true, debugContext, debugPhase: `retry_${attempt + 1}`, shouldCancel: () => !isRunValid() },
             );
             totalTokens += retryTokens;
 

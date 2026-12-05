@@ -15,6 +15,8 @@
         updatePageConfig(reason);
         if (FeatureSet.enable_extension && pageConfig.currentPageType) {
             traverseNode(document.body);
+            if (typeof transTitle === 'function') transTitle();
+            if (typeof transBySelector === 'function') transBySelector();
         }
 
         // 配置读取可能在 DOMContentLoaded 之后完成；此时仍需立即安装观察器并触发 README 扫描。

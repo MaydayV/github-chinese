@@ -5,16 +5,26 @@ document.addEventListener('DOMContentLoaded', () => {
   const MISS_ISSUE_URL = 'https://github.com/MaydayV/github-chinese/issues/new?title=' + encodeURIComponent('漏译词库反馈');
   const defaults = { ...DEFAULTS, enable_extension: true, prefer_chinese_readme: true, collect_ui_misses: false };
   let data = { entries: [], excluded: [] };
+  let entryPage = 1;
+  const ENTRY_PAGE_SIZE = 50;
   const el = id => document.getElementById(id);
-  const status = message => { el('maintenanceStatus').textContent = message; };
-  const run = fn => async () => { try { await fn(); } catch (error) { status(error.message); } };
-  const read = async () => T.validateData((await chrome.storage.local.get(T.DATA_KEY))[T.DATA_KEY] || {});
-  const save = async (next, { syncExcludedInput = true } = {}) => {
-    const checked = T.validateData(next);
-    await chrome.storage.local.set({ [T.DATA_KEY]: checked });
+  const status = (message, type = '') => {
+    const node = el('maintenanceStatus');
+    if (!node) return;
+    node.textContent = message || '';
+    node.classList?.toggle('is-success', type === 'success');
+    node.classList?.toggle('is-error', type === 'error');
+  };
+  const friendlyError = (error) => (error instanceof SyntaxError
+    ? 'JSON 文件格式无效，请检查文件内容后重试。'
+    : (error?.message || '操作失败，请重试。'));
+  const run = fn => async () => { try { await fn(); } catch (error) { status(friendlyError(error), 'error'); } };
+  const read = async () => T.storedData((await chrome.storage.local.get(T.DATA_KEY))[T.DATA_KEY] || {});
+  const save = async (operation, { syncExcludedInput = true } = {}) => {
+    const checked = await T.requestUpdate(operation);
     data = checked; render();
     if (syncExcludedInput) el('excludedPaths').value = data.excluded.join('\n');
-    status('已保存。刷新 GitHub 页面后完整生效。');
+    status('已保存。刷新 GitHub 页面后完整生效。', 'success');
   };
   function download(name, value) {
     const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' }));
@@ -35,56 +45,70 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
   function render() {
-    const query = el('entrySearch').value.toLowerCase();
-    const entries = data.entries.filter(row => (row.source + row.target + row.scope).toLowerCase().includes(query));
-    el('entrySummary').textContent = `共 ${data.entries.length} 条，匹配 ${entries.length} 条（每次显示前 50 条）。`;
+    const query = el('entrySearch').value.trim().toLowerCase();
+    const entries = query
+      ? data.entries.filter(row => [row.source, row.target, row.scope].some(field => String(field || '').toLowerCase().includes(query)))
+      : data.entries;
+    const totalPages = Math.max(1, Math.ceil(entries.length / ENTRY_PAGE_SIZE));
+    entryPage = Math.min(Math.max(1, entryPage), totalPages);
+    const start = (entryPage - 1) * ENTRY_PAGE_SIZE;
+    const pageRows = entries.slice(start, start + ENTRY_PAGE_SIZE);
+    el('entrySummary').textContent = entries.length > ENTRY_PAGE_SIZE
+      ? `共 ${data.entries.length} 条，匹配 ${entries.length} 条（第 ${entryPage} / ${totalPages} 页，每页 ${ENTRY_PAGE_SIZE} 条）。`
+      : `共 ${data.entries.length} 条，匹配 ${entries.length} 条。`;
     const list = el('customEntryList'); list.replaceChildren();
-    for (const row of entries.slice(0, 50)) {
+    for (const row of pageRows) {
       const item = document.createElement('li'); item.className = 'maintenance-row';
       const scope = input(row.scope, '页面范围'), source = input(row.source, '英文原文'), target = input(row.target, '中文译文');
       const saveBtn = button('保存', async () => {
-        const current = await read();
         const nextEntry = { scope: scope.value, source: source.value, target: target.value };
-        let matched = false;
-        const updated = current.entries.map((entry) => {
-          if (entry.scope === row.scope && entry.source === row.source) {
-            matched = true;
-            return nextEntry;
-          }
-          return entry;
-        });
-        if (!matched) {
-          data = current;
-          render();
-          throw new Error('该词条已被其他操作修改或删除，已刷新列表。');
-        }
-        await save({ ...current, entries: updated }, { syncExcludedInput: false });
+        try { await save({ type: 'edit', previous: row, entry: nextEntry }, { syncExcludedInput: false }); }
+        catch (error) { data = await read(); render(); throw error; }
       });
       [scope, source, target].forEach(field => onEnter(field, () => saveBtn.click()));
       item.append(scope, source, target, saveBtn,
         button('删除', async () => {
-          const current = await read();
-          await save({ ...current, entries: current.entries.filter(entry => entry.scope !== row.scope || entry.source !== row.source) }, { syncExcludedInput: false });
+          await save({ type: 'delete', previous: row }, { syncExcludedInput: false });
         }));
       list.append(item);
     }
+    const pager = el('entryPager');
+    if (pager) {
+      pager.hidden = entries.length <= ENTRY_PAGE_SIZE;
+      const info = el('entryPageInfo');
+      if (info) info.textContent = `${entryPage} / ${totalPages}`;
+      if (el('entryPrev')) el('entryPrev').disabled = entryPage <= 1;
+      if (el('entryNext')) el('entryNext').disabled = entryPage >= totalPages;
+    }
   }
-  el('entrySearch').addEventListener('input', render);
+  el('entrySearch').addEventListener('input', () => { entryPage = 1; render(); });
+  el('entryPrev')?.addEventListener('click', () => { if (entryPage > 1) { entryPage -= 1; render(); } });
+  el('entryNext')?.addEventListener('click', () => { entryPage += 1; render(); });
   ['newEntryScope', 'newEntrySource', 'newEntryTarget'].forEach(id => onEnter(el(id), () => el('addCustomEntry').click()));
   el('addCustomEntry').addEventListener('click', run(async () => {
-    const current = await read();
-    await save({ ...current, entries: [...current.entries, { scope: el('newEntryScope').value, source: el('newEntrySource').value, target: el('newEntryTarget').value }] }, { syncExcludedInput: false });
+    await save({ type: 'add', entry: { scope: el('newEntryScope').value, source: el('newEntrySource').value, target: el('newEntryTarget').value } }, { syncExcludedInput: false });
     el('newEntrySource').value = ''; el('newEntryTarget').value = '';
   }));
   el('saveExcluded').addEventListener('click', run(async () => {
-    await save({ ...await read(), excluded: el('excludedPaths').value.split('\n').map(s => s.trim()).filter(Boolean) });
+    await save({ type: 'excluded', excluded: el('excludedPaths').value.split('\n').map(s => s.trim()).filter(Boolean) });
   }));
   for (const key of ['prefer_chinese_readme', 'collect_ui_misses']) {
     el(key).addEventListener('change', run(async () => {
-      await chrome.storage.sync.set({ [key]: el(key).checked }); status('已保存。');
+      const nextChecked = el(key).checked;
+      try {
+        await chrome.storage.sync.set({ [key]: nextChecked });
+        status('已保存。', 'success');
+      } catch (error) {
+        el(key).checked = !nextChecked;
+        throw error;
+      }
     }));
   }
-  el('exportEntries').addEventListener('click', run(async () => download('github-chinese-dictionary.json', { format: 'ghcn-dictionary', version: 1, data: await read() })));
+  el('exportEntries').addEventListener('click', run(async () => {
+    const stored = await read();
+    download('github-chinese-dictionary.json', { format: 'ghcn-dictionary', version: 1, data: { entries: stored.entries, excluded: [] } });
+    status(`已导出 ${stored.entries.length} 条自定义词条（不含排除路径）。`, 'success');
+  }));
   el('importEntries').addEventListener('change', run(async () => {
     const file = el('importEntries').files[0]; if (!file) return;
     try {
@@ -94,10 +118,7 @@ document.addEventListener('DOMContentLoaded', () => {
         || payload.format !== 'ghcn-dictionary' || payload.version !== 1) throw new Error('不支持的词库文件。');
       const incoming = T.validateData(payload.data);
       if (!confirm(`导入 ${incoming.entries.length} 条词条？同范围的相同原文将被替换。`)) return;
-      const current = await read();
-      const merged = new Map(current.entries.map(row => [row.scope + '\n' + row.source, row]));
-      incoming.entries.forEach(row => merged.set(row.scope + '\n' + row.source, row));
-      await save({ ...current, entries: [...merged.values()] }, { syncExcludedInput: false });
+      await save({ type: 'merge', entries: incoming.entries }, { syncExcludedInput: false });
     } finally { el('importEntries').value = ''; }
   }));
   const refreshMisses = async () => {
@@ -115,7 +136,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const rows = await refreshMisses();
     if (!rows.length) {
       hideMissExportHint();
-      status('当前暂无漏译记录，请先开启“记录界面漏译”并浏览 GitHub 页面后再导出。');
+      status('当前暂无漏译记录，请先开启“记录界面漏译”并浏览 GitHub 页面后再导出。', 'error');
       return;
     }
     download('github-chinese-ui-misses.json', { format: 'ghcn-ui-misses', version: 1, rows });
@@ -129,7 +150,7 @@ document.addEventListener('DOMContentLoaded', () => {
       hint.replaceChildren(`已导出 ${rows.length} 条漏译记录（github-chinese-ui-misses.json）。请确认文件不含敏感信息后，前往仓库提交 Issue 并附上该文件，帮助完善词库：`, link);
       hint.hidden = false;
     }
-    status('已导出漏译清单，请前往插件仓库提交 Issue 并附上导出的词库文件。');
+    status('已导出漏译清单，请前往插件仓库提交 Issue 并附上导出的词库文件。', 'success');
   }));
   el('refreshMisses').addEventListener('click', run(refreshMisses));
   el('clearMisses').addEventListener('click', run(async () => {
@@ -140,11 +161,12 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!result?.ok) throw new Error('清空失败，请重试。');
     hideMissExportHint();
     await refreshMisses();
+    status('已清空本地漏译记录。', 'success');
   }));
   el('exportBackup').addEventListener('click', run(async () => {
     const settings = T.settings(await chrome.storage.sync.get(defaults), defaults, el('backupSecrets').checked);
     download('github-chinese-backup.json', { format: 'ghcn-backup', version: 1, settings, data: await read() });
-    status(el('backupSecrets').checked ? '已导出：文件包含密钥，请妥善保管。' : '已导出：不含 API Key、翻译缓存或历史记录。');
+    status(el('backupSecrets').checked ? '已导出：文件包含密钥，请妥善保管。' : '已导出：不含 API Key、翻译缓存或历史记录。', 'success');
   }));
   el('importBackup').addEventListener('change', run(async () => {
     const file = el('importBackup').files[0]; if (!file) return;
@@ -153,8 +175,6 @@ document.addEventListener('DOMContentLoaded', () => {
       const incoming = T.backup(JSON.parse(await file.text()), defaults, el('backupSecrets').checked);
       if (!confirm(`恢复 ${incoming.data.entries.length} 条词条、${incoming.data.excluded.length} 条排除路径及 ${Object.keys(incoming.settings).length} 项设置？当前相关配置会被替换。`)) return;
       const previousSync = await chrome.storage.sync.get(defaults);
-      let previousData = { entries: [], excluded: [] };
-      try { previousData = await read(); } catch { /* 损坏的旧数据不阻断备份恢复。 */ }
       const safeSettings = { ...incoming.settings };
       for (const flagKey of [
         'enable_readme_translation',
@@ -194,9 +214,9 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       try {
         await chrome.storage.sync.set(safeSettings);
-        await chrome.storage.local.set({ [T.DATA_KEY]: incoming.data });
+        await T.requestUpdate({ type: 'replace', data: incoming.data });
       } catch (error) {
-        try { await chrome.storage.sync.set(previousSync); await chrome.storage.local.set({ [T.DATA_KEY]: previousData }); }
+        try { await chrome.storage.sync.set(previousSync); }
         catch { throw new Error('恢复失败且未能完全回滚，请检查设置。'); }
         throw error;
       }
@@ -207,9 +227,12 @@ document.addEventListener('DOMContentLoaded', () => {
     if (areaName === 'local') {
       if (changes[T.DATA_KEY]) {
         try {
+          const prevEntriesJson = JSON.stringify(data.entries);
           const prevExcluded = data.excluded;
-          data = T.validateData(changes[T.DATA_KEY].newValue || {});
-          render();
+          data = T.storedData(changes[T.DATA_KEY].newValue || {});
+          if (JSON.stringify(data.entries) !== prevEntriesJson) {
+            render();
+          }
           if (JSON.stringify(prevExcluded) !== JSON.stringify(data.excluded)) {
             el('excludedPaths').value = data.excluded.join('\n');
           }

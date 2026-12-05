@@ -31,7 +31,7 @@
     "alternateName": ["GitHub Chinese", "GitHub 中文化插件", "GitHub 汉化插件"],
     "applicationCategory": "BrowserApplication",
     "operatingSystem": "Chrome, Edge, Firefox",
-    "softwareVersion": "3.1.5",
+    "softwareVersion": "3.1.6",
     "url": "https://maydayv.github.io/github-chinese/",
     "downloadUrl": "https://chromewebstore.google.com/detail/emoeojemgbjcogiodobkpeohoailphgg",
     "installUrl": "https://chromewebstore.google.com/detail/emoeojemgbjcogiodobkpeohoailphgg",
@@ -50,10 +50,12 @@
     "license": "https://www.gnu.org/licenses/gpl-3.0.html",
     "featureList": [
       "GitHub 界面本地汉化",
+      "原生中文 README 优先显示",
       "开源协作 AI 润色助手",
       "仓库首页 AI 速读胶囊",
       "Discussions 讨论区与正文双语翻译",
       "README 与 About 描述翻译",
+      "词库与维护及深色/跟随系统主题适配",
       "Chrome、Edge、Firefox 三端支持",
       "本地优先存储与离线缓存"
     ],
@@ -1183,7 +1185,7 @@
     <section class="hero" aria-labelledby="hero-title">
       <div class="container">
         <img class="hero-icon" src="chrome/assets/icons/icon128.png" width="86" height="86" alt="GitHub 中文汉化翻译插件图标">
-        <p class="eyebrow">GitHub Chinese · v3.1.5</p>
+        <p class="eyebrow">GitHub Chinese · v3.1.6</p>
         <h1 id="hero-title">让 GitHub 用中文呈现，让开源距离每个人更近。</h1>
         <p class="hero-copy">本地词库深度汉化全站界面，按需双语翻译正文与讨论区。全新支持开源协作 AI 润色助手与仓库速读胶囊，无障碍融入全球开源社区。</p>
         <div class="hero-actions" aria-label="主要操作">
@@ -1196,7 +1198,7 @@
           <span class="developer-dot" aria-hidden="true"></span>
           <a href="https://github.com/MaydayV" rel="noopener">MaydayV</a>
         </div>
-        <p class="hero-note">v3.1.5 新增原生中文 README 优先显示、「词库与维护」面板，默认选用哔哩哔哩翻译（Index-Translate 免费免 Key，附 Win/macOS 托盘代理），全面加固内容翻译、速读胶囊与代理安全边界。</p>
+        <p class="hero-note">v3.1.6 修复 DeepSeek 与深色跟随主题下 AI 速读胶囊异常、左侧抽屉与头像弹层未翻译问题，大幅提升首屏与翻页翻译速度，同步上游 7 项词库路由修复并统一设置页操作栏。</p>
       </div>
     </section>
 
@@ -1234,8 +1236,8 @@
               <h3>内容翻译设置</h3>
               <div class="switch-row">
                 <span class="switch-copy">
-                  <strong>启用 README 翻译</strong>
-                  <small>翻译 README 和侧栏 About 描述，不影响代码块、链接和 Markdown 结构。</small>
+                  <strong>启用 README / About 翻译</strong>
+                  <small>优先显示仓库已有中文 README，或按需翻译英文说明与侧栏简介，无损保留代码块与 Markdown 结构。</small>
                 </span>
                 <span class="ios-switch" aria-hidden="true"></span>
               </div>
@@ -1243,8 +1245,8 @@
             <div class="settings-card">
               <div class="switch-row">
                 <span class="switch-copy">
-                  <strong>开源协作润色助手</strong>
-                  <small>新建 Issue、PR 及评论框一键润色为纯正英文技术表达。</small>
+                  <strong>开源协作润色 & 仓库速读</strong>
+                  <small>Issue / PR / 评论框一键润色为地道英文；仓库主页一键生成 AI 速读胶囊，全面适配深色与跟随系统主题。</small>
                 </span>
                 <span class="ios-switch" aria-hidden="true"></span>
               </div>
@@ -1252,8 +1254,8 @@
             <div class="settings-card">
               <div class="switch-row">
                 <span class="switch-copy">
-                  <strong>正文与讨论区翻译</strong>
-                  <small>Issue、PR、Discussions、Release 手动触发双语对照。</small>
+                  <strong>正文双语翻译 & 词库维护</strong>
+                  <small>Issue、PR、Discussions、Release 支持原文/译文/双语切换；内置自定义词条、页面排除与漏译反馈维护。</small>
                 </span>
                 <span class="ios-switch" aria-hidden="true"></span>
               </div>
@@ -1273,18 +1275,18 @@
         <div class="card-grid">
           <article class="card">
             <span class="card-label">界面与阅读</span>
-            <h3>专用词库 & 双语正文</h3>
-            <p>覆盖全站菜单、按钮与弹窗；支持 README、About、Discussions、Issue、PR 与 Release 双语对照阅读，无损保留 Markdown 与代码块结构。</p>
+            <h3>极速词库 & 双语正文</h3>
+            <p>覆盖 289 类 GitHub 页面、顶栏抽屉与弹窗，毫秒级本地汉化；默认优先显示仓库原生中文 README，并支持 About、Discussions、Issue、PR 与 Release 双语对照阅读。</p>
           </article>
           <article class="card">
             <span class="card-label">输出与协作</span>
-            <h3>开源协作润色助手</h3>
-            <p>专为全球开源协作打造，内置 Bug 反馈、功能建议、讨论回复与通用润色 4 种专业模式，支持中英对照预览与一键回写。</p>
+            <h3>开源协作润色 & 词库维护</h3>
+            <p>内置 Bug 反馈、功能建议、讨论回复与通用润色 4 种英文写作模板；提供「词库与维护」面板，支持自定义词条、页面排除、配置备份及三端深色/跟随系统主题适配。</p>
           </article>
           <article class="card">
             <span class="card-label">智能与生态</span>
             <h3>仓库速读 & 多模型支持</h3>
-            <p>README 头部一键提炼核心定位与技术选型（TL;DR）；默认选用哔哩哔哩翻译（免费免 Key，含桌面托盘代理），同时支持 DeepSeek、OpenAI、Qwen、Azure、DeepL 等主流服务商与兼容接口。</p>
+            <p>README 头部一键生成项目速读胶囊（TL;DR）；默认选用哔哩哔哩翻译（免费免 Key，附 Win/macOS 托盘代理），同时支持 DeepSeek、火山方舟、Kimi、智谱 GLM、MiniMax、Qwen、OpenAI、Azure、DeepL 等接口。</p>
           </article>
         </div>
       </div>
@@ -1329,6 +1331,20 @@
         </div>
         <!-- CHANGELOG:START -->
         <ol class="changelog-list">
+          <li class="changelog-item" id="v3-1-6">
+            <div class="changelog-meta">
+              <span class="changelog-version">v3.1.6</span>
+              <time class="changelog-date" datetime="2026-12-05">2026-12-05</time>
+            </div>
+            <ul class="changelog-points">
+              <li>修复 DeepSeek 及系统深色/跟随系统主题下 AI 速读胶囊白屏、React 重挂载导致按钮卡死及讨论区/协作润色深色样式适配问题。</li>
+              <li>同步上游 <code>maboloshi/github-chinese</code> 最新 7 项词库与路由修复（含企业账单、导航栏与仓库设置等页面，覆盖 289 个页面规则）。</li>
+              <li>全面加固翻译引擎与安全边界：支持页面切换即时取消在途翻译、HTTP 429 退避重试、推理模型思考标签与多模态字段过滤、火山方舟与 Kimi 国内站兼容、代理请求体积/凭据/来源校验、本地缓存 O(N) 体积裁剪与 HTML/SVG 净化加固。</li>
+              <li>修复 Primer 左侧抽屉/头像等非搜索弹层（<code>header.AppHeader</code> 及 <code>[role="dialog"]</code>）未翻译及首屏/软导航防抖重扫导致翻译变慢的问题。</li>
+              <li>优化设置页、词库维护与弹窗体验：合并“恢复默认值 → 测试连通性 → 保存设置”底部操作栏并明确先测试后保存状态提示；支持深色模式与无障碍键盘导航、跨服务商切换自动清空旧 API Key、未保存草稿防覆盖、导出词条不泄露排除路径、大词库分页搜索与全局事件监听去重防泄漏。</li>
+              <li>Chrome、Edge、Firefox 三端同步更新</li>
+            </ul>
+          </li>
           <li class="changelog-item" id="v3-1-5">
             <div class="changelog-meta">
               <span class="changelog-version">v3.1.5</span>
@@ -1369,21 +1385,21 @@
               <li>Chrome、Edge、Firefox 三端同步更新，并保持顶部搜索框翻译和展开效果不变</li>
             </ul>
           </li>
-          <li class="changelog-item" id="v3-1-2">
-            <div class="changelog-meta">
-              <span class="changelog-version">v3.1.2</span>
-              <time class="changelog-date" datetime="2026-10-29">2026-10-29</time>
-            </div>
-            <ul class="changelog-points">
-              <li>修复 README 表格中的 PowerToys、Cursor 等产品/工具链接被误判为未翻译的问题</li>
-              <li>完善品牌名、页面标题和技术字段的原文保护，减少无意义重试和 Token 消耗</li>
-              <li>Chrome、Edge、Firefox 三端同步更新</li>
-            </ul>
-          </li>
         </ol>
         <details class="changelog-more">
-          <summary>查看更早的 37 个版本</summary>
+          <summary>查看更早的 38 个版本</summary>
           <ol class="changelog-list">
+            <li class="changelog-item" id="v3-1-2">
+              <div class="changelog-meta">
+                <span class="changelog-version">v3.1.2</span>
+                <time class="changelog-date" datetime="2026-10-29">2026-10-29</time>
+              </div>
+              <ul class="changelog-points">
+                <li>修复 README 表格中的 PowerToys、Cursor 等产品/工具链接被误判为未翻译的问题</li>
+                <li>完善品牌名、页面标题和技术字段的原文保护，减少无意义重试和 Token 消耗</li>
+                <li>Chrome、Edge、Firefox 三端同步更新</li>
+              </ul>
+            </li>
             <li class="changelog-item" id="v3-1-1">
               <div class="changelog-meta">
                 <span class="changelog-version">v3.1.1</span>
@@ -1875,13 +1891,13 @@
         <dt>和浏览器自带翻译有什么区别？</dt>
         <dd>插件针对 GitHub 界面维护专用本地离线词库，汉化零延迟且完全保持原有交互和动态状态；正文翻译采用精准 DOM 解析与段落级双语对照，严格保留 Markdown 结构、代码高亮和图片链接；同时具备浏览器翻译所没有的开源协作润色助手、仓库速读胶囊与 Discussions 讨论区双向翻译能力。</dd>
         <dt>支持哪些翻译与 AI 服务商接口？</dt>
-        <dd>默认选用哔哩哔哩翻译（Bilibili Index-Translate，免费免 Key，搭配 Win/macOS 一键本地托盘代理），同时全面支持 DeepSeek、OpenAI 官方接口、通义千问（Qwen-MT / Qwen）、Azure Translator、Google Cloud Translation、DeepL，以及任意兼容 OpenAI 规范的第三方接口或本地自建模型服务（如 Ollama、OneAPI、NewAPI）。</dd>
+        <dd>默认选用哔哩哔哩翻译（Bilibili Index-Translate，免费免 Key，搭配 Win/macOS 一键本地托盘代理），同时全面支持 DeepSeek、火山方舟、Kimi、智谱 GLM、MiniMax、OpenAI 官方接口、通义千问（Qwen-MT / Qwen）、Azure Translator、Google Cloud Translation、DeepL，以及任意兼容 OpenAI 规范的第三方接口或本地自建模型服务（如 Ollama、OneAPI、NewAPI）。</dd>
         <dt>界面汉化是否需要配置 API Key？是否收费？</dt>
         <dd>界面汉化完全免费，且基于本地打包的离线词库运行，不需要配置 API Key 或联网调用接口；正文翻译、润色助手与速读胶囊是否产生费用，仅取决于用户自行配置的第三方 API 服务商（如 DeepSeek、OpenAI 等）的计费规则。</dd>
         <dt>会上传或收集用户数据吗？API Key 安全吗？</dt>
-        <dd>插件严格遵循本地优先与隐私保护原则，不收集、不出售任何用户数据。所有 API Key、开关配置和翻译缓存均存储在浏览器本地（chrome.storage.local），正文翻译与润色内容仅直接发送给用户自己填写的官方 Endpoint，无任何中间服务器中转。</dd>
+        <dd>插件严格遵循本地优先与隐私保护原则，不收集、不出售任何用户数据。开关与接口配置存放在浏览器 sync 存储，缓存、词库维护与历史记录存放在本地 local 存储；跨服务商切换自动清空旧密钥，配置备份默认不含密钥，正文翻译与润色内容仅直接发送给用户自己填写的官方 Endpoint。</dd>
         <dt>双语对照阅读是如何工作的？会影响代码显示吗？</dt>
-        <dd>正文翻译采用精准的 DOM 结构解析与分段注入机制，译文紧贴原文段落呈现，严格保留 Markdown 标题层级、链接、图片路径以及行内/独立代码块语法高亮，绝不会破坏代码缩进或语法，并原生适配 GitHub Primer 深色（暗黑）模式与浅色模式。</dd>
+        <dd>正文翻译采用精准的 DOM 结构解析与分段注入机制，译文紧贴原文段落呈现，严格保留 Markdown 标题层级、链接、图片路径以及行内/独立代码块语法高亮，绝不会破坏代码缩进或语法，并原生适配 GitHub Primer 浅色、深色及跟随系统主题模式。</dd>
         <dt>支持哪些浏览器？</dt>
         <dd>插件同步支持 Chrome、Microsoft Edge 和 Firefox，分别提供 Chrome 应用商店、Edge 加载项商店和 Firefox 附加组件官方安装入口。</dd>
         <dt>开发者是谁？开源协议是什么？</dt>

@@ -14,6 +14,21 @@ const data = T.validateData({ entries: [
   { source: 'Custom label', target: '页面译文', scope: 'github.com/owner/repo/*' },
 ], excluded: ['github.com/owner/repo/*', 'github.com/owner/repo/*'] });
 assert.equal(data.excluded.length, 1);
+assert.equal(T.scope('GITHUB.COM/Acme/Repo/'), 'github.com/acme/repo');
+assert.equal(T.scope('github.com/Acme/Repo/*'), 'github.com/acme/repo/*');
+for (const scopes of [['github.com/Acme/Repo/*', 'github.com/acme/repo/*'], ['github.com/a/b/', 'github.com/a/b']]) {
+  assert.throws(() => T.validateData({ entries: scopes.map((scope, index) => ({ scope, source: 'Same label', target: String(index) })) }), /重复/);
+}
+const legacy = T.storedData({ entries: [
+  { scope: 'github.com/Acme/Repo/*', source: 'Same label', target: '原先胜出的译文' },
+  { scope: 'github.com/acme/repo/*', source: 'Same label', target: '原先未命中的译文' },
+] });
+assert.equal(legacy.entries.length, 1);
+assert.equal(legacy.entries[0].target, '原先胜出的译文');
+assert.equal(T.storedData({ entries: [
+  { scope: 'github.com/a/b', source: 'Same label', target: '较短范围' },
+  { scope: 'github.com/a/b/', source: 'Same label', target: '此前较长精确范围胜出' },
+] }).entries[0].target, '此前较长精确范围胜出');
 assert.equal(T.lookup(data.entries, 'Custom label', location), '页面译文');
 assert.equal(T.lookup(data.entries, 'Custom label', { ...location, pathname: '/other/repo' }), '通用译文');
 assert.equal(T.lookup(data.entries, 'custom label', location), undefined);
@@ -568,6 +583,14 @@ async function chineseReadmeTests() {
   assert.equal(mountedCopies.length, 0);
 }
 
+function maintenanceBridge(storage) {
+  let handler;
+  vm.runInNewContext(read('chrome/background.js'), { GhcnMaintenance: T, URL, chrome: {
+    storage, runtime: { onInstalled: { addListener() {} }, onStartup: { addListener() {} }, onMessage: { addListener(fn) { handler = fn; } } },
+  } });
+  return (message, callback) => handler(message, {}, callback);
+}
+
 async function optionsMaintenanceTest() {
   const listeners = [];
   const makeEl = (id) => {
@@ -615,7 +638,11 @@ async function optionsMaintenanceTest() {
       createElement: () => makeEl('dyn'),
     },
   };
+  const optionsBridge = maintenanceBridge(ctx.chrome.storage);
+  const originalSend = ctx.chrome.runtime.sendMessage;
+  ctx.chrome.runtime.sendMessage = (message, callback) => message.type === 'ghcn-maintenance-update' ? optionsBridge(message, callback) : originalSend(message, callback);
   vm.createContext(ctx);
+  vm.runInContext(read('chrome/src/core/maintenance-tools.js'), ctx);
   vm.runInContext(read('chrome/options/maintenance.js'), ctx);
   domReady();
   await new Promise(r => setTimeout(r, 20));
@@ -627,6 +654,13 @@ async function optionsMaintenanceTest() {
   assert.equal(store.local[T.DATA_KEY].entries[0].source, 'First', '行内保存应保持原有词条顺序');
   assert.equal(store.local[T.DATA_KEY].entries[0].target, '第一改');
   assert.equal(getEl('excludedPaths').value, 'github.com/draft/repo/*', '修改词条不应覆盖未保存的排除路径草稿');
+  const [firstConcurrentRow, secondConcurrentRow] = getEl('customEntryList').children;
+  firstConcurrentRow.children[2].value = '并发修改第一项';
+  secondConcurrentRow.children[2].value = '并发修改第二项';
+  firstConcurrentRow.children[3].click(); secondConcurrentRow.children[3].click();
+  await new Promise(r => setTimeout(r, 30));
+  assert.equal(store.local[T.DATA_KEY].entries[0].target, '并发修改第一项');
+  assert.equal(store.local[T.DATA_KEY].entries[1].target, '并发修改第二项');
   listeners.forEach(fn => fn({ [T.DATA_KEY]: { newValue: { entries: store.local[T.DATA_KEY].entries, excluded: ['github.com/popup/repo/*'] } } }, 'local'));
   assert.equal(getEl('excludedPaths').value, 'github.com/popup/repo/*', '外部变更排除路径时应同步更新输入框');
 
@@ -636,10 +670,22 @@ async function optionsMaintenanceTest() {
   assert.equal(getEl('missExportHint').hidden, true);
   assert.match(getEl('maintenanceStatus').textContent, /暂无漏译记录/);
 
+  // 导出词条不得包含私有排除路径
+  let exportedDictionaryJson = '';
+  const origBlob = ctx.Blob;
+  ctx.Blob = class {
+    constructor(parts) { exportedDictionaryJson = String(parts?.[0] || ''); }
+  };
+  getEl('exportEntries').click();
+  await new Promise(r => setTimeout(r, 20));
+  ctx.Blob = origBlob;
+  const exportedDict = JSON.parse(exportedDictionaryJson);
+  assert.deepEqual(exportedDict.data.excluded, [], '导出自定义词条时不得泄露排除路径');
+
   store.local[T.MISS_KEY] = [{ page: 'repository/issues', text: 'Missing UI text', count: 2 }];
   getEl('exportMisses').click();
   await new Promise(r => setTimeout(r, 20));
-  assert.equal(downloads, 1, '有漏译记录时应导出 JSON 文件');
+  assert.equal(downloads, 2, '有漏译记录时应导出 JSON 文件');
   assert.equal(getEl('missExportHint').hidden, false, '导出后应显示提交 Issue 提示');
   const issueLink = getEl('missExportHint').children.at(-1);
   assert.ok(issueLink.href.startsWith('https://github.com/MaydayV/github-chinese/issues/new'), '导出提示应链接到仓库新建 Issue 页面');
@@ -695,7 +741,10 @@ async function optionsMaintenanceTest() {
       createElement: () => makeBackupEl('dyn'),
     },
   };
+  const backupBridge = maintenanceBridge(backupCtx.chrome.storage);
+  backupCtx.chrome.runtime.sendMessage = backupBridge;
   vm.createContext(backupCtx);
+  vm.runInContext(read('chrome/src/core/maintenance-tools.js'), backupCtx);
   vm.runInContext(read('chrome/options/maintenance.js'), backupCtx);
   backupDomReady();
   await new Promise(r => setTimeout(r, 20));
@@ -736,6 +785,37 @@ async function backgroundTest() {
   assert.equal(storage[T.MISS_KEY].length, 2);
   await send({ clear: true });
   assert.equal(storage[T.MISS_KEY].length, 0);
+  const mutate = operation => send({ type: 'ghcn-maintenance-update', operation });
+  const first = { scope: '*', source: 'First entry', target: '第一条' };
+  const second = { scope: '*', source: 'Second entry', target: '第二条' };
+  const concurrent = await Promise.all([mutate({ type: 'add', entry: first }), mutate({ type: 'add', entry: second })]);
+  assert.ok(concurrent.every(response => response.ok));
+  assert.equal(storage[T.DATA_KEY].entries.length, 2);
+  await Promise.all([
+    mutate({ type: 'edit', previous: first, entry: { ...first, target: '第一条已改' } }),
+    mutate({ type: 'edit', previous: second, entry: { ...second, target: '第二条已改' } }),
+    mutate({ type: 'toggleExcluded', scope: 'github.com/Acme/Repo/', excluded: true }),
+  ]);
+  assert.equal(storage[T.DATA_KEY].entries[0].target, '第一条已改');
+  assert.equal(storage[T.DATA_KEY].entries[1].target, '第二条已改');
+  assert.equal(storage[T.DATA_KEY].excluded[0], 'github.com/acme/repo');
+  assert.equal((await mutate({ type: 'edit', previous: first, entry: first })).ok, false, '同一词条的过期编辑必须报错');
+  await mutate({ type: 'excluded', excluded: ['github.com/another/*'] });
+  assert.equal(storage[T.DATA_KEY].entries.length, 2, '修改排除路径不覆盖词条');
+  const oldSet = sandbox.chrome.storage.local.set;
+  let failOnce = true;
+  sandbox.chrome.storage.local.set = async values => { if (failOnce) { failOnce = false; throw new Error('模拟配额失败'); } return oldSet(values); };
+  assert.equal((await mutate({ type: 'delete', previous: storage[T.DATA_KEY].entries[0] })).ok, false);
+  assert.equal((await mutate({ type: 'delete', previous: storage[T.DATA_KEY].entries[0] })).ok, true, '失败后队列可继续使用');
+  sandbox.chrome.runtime.id = 'unit';
+  sandbox.chrome.runtime.getURL = part => 'chrome-extension://unit/' + part;
+  const forbidden = await new Promise(resolve => handler({ type: 'ghcn-maintenance-update', operation: { type: 'replace', data: {} } }, { id: 'unit', url: 'https://github.com/a/b' }, resolve));
+  assert.equal(forbidden.ok, false, '内容脚本不能发起词库修改');
+  const authorized = await Promise.all(['options/options.html', 'popup/popup.html'].map((path, index) => new Promise(resolve => handler({
+    type: 'ghcn-maintenance-update', operation: { type: 'add', entry: { scope: '*', source: 'Authorized writer ' + index, target: '授权写入' } },
+  }, { id: 'unit', url: 'chrome-extension://unit/' + path }, resolve))));
+  assert.ok(authorized.every(response => response.ok), '设置页和弹窗共享后台写入队列');
+  assert.throws(() => sandbox.validateProxyUrl('https://user:pass@api.openai.com/v1'), /内嵌账号密码/, '代理地址禁止携带内嵌认证凭据');
 }
 let allAsyncTestsCompleted = false;
 process.on('beforeExit', () => {
@@ -779,6 +859,7 @@ Promise.all([chineseReadmeTests(), optionsMaintenanceTest(), backgroundTest()])
       return node;
     };
     const turbo = makeDomNode('turbo-frame', { id: 'evil-frame' });
+    const frag = makeDomNode('include-fragment');
     const tmpl = makeDomNode('template');
     const h2 = makeDomNode('h2', { id: 'user-content-install', 'data-turbo-action': 'replace', onclick: 'evil()' });
     const cjkH2 = makeDomNode('h2', { id: 'user-content-快速开始' });
@@ -789,7 +870,7 @@ Promise.all([chineseReadmeTests(), optionsMaintenanceTest(), backgroundTest()])
     const badIdH3 = makeDomNode('h3', { id: 'bad/id with space' });
     const badImg = makeDomNode('img', { src: 'javascript:alert(1)', srcset: 'javascript:alert(1) 1x' });
     const goodVideo = makeDomNode('video', { poster: 'https://github.com/owner/repo/poster.png' });
-    const article = makeDomNode('article', { id: 'readme' }, [turbo, tmpl, h2, cjkH2, anchor, cjkAnchorRaw, cjkAnchorEncoded, cjkAnchorPrefixed, badIdH3, badImg, goodVideo]);
+    const article = makeDomNode('article', { id: 'readme' }, [turbo, frag, tmpl, h2, cjkH2, anchor, cjkAnchorRaw, cjkAnchorEncoded, cjkAnchorPrefixed, badIdH3, badImg, goodVideo]);
     const sanEnv = {
       URL, console,
       document: { importNode: (n) => n },
@@ -801,6 +882,7 @@ Promise.all([chineseReadmeTests(), optionsMaintenanceTest(), backgroundTest()])
     vm.runInContext(read('chrome/src/core/maintenance-tools.js') + '\n' + read('chrome/src/features/maintenance.js'), sanEnv);
     const cleaned = sanEnv.sanitizeChineseReadme(article, 'https://github.com/owner/repo/blob/main/README_zh-CN.md');
     assert.equal(turbo.removed, true, '应移除 turbo-frame');
+    assert.equal(frag.removed, true, '应移除 include-fragment');
     assert.equal(tmpl.removed, true, '应移除 template');
     assert.equal(h2.hasAttribute('data-turbo-action'), false, '应移除 data-turbo-action');
     assert.equal(h2.hasAttribute('onclick'), false, '应移除 onclick');

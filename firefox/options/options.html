@@ -17,57 +17,57 @@
     <form id="settingsForm" class="form" novalidate>
       <section class="card tabs-card">
         <div class="tabs" role="tablist" aria-label="内容翻译设置标签页">
-          <button type="button" class="tab-btn is-active" data-tab-target="features" role="tab" aria-selected="true">功能开关</button>
-          <button type="button" class="tab-btn" data-tab-target="api" role="tab" aria-selected="false">翻译接口</button>
-          <button type="button" class="tab-btn" data-tab-target="records" role="tab" aria-selected="false">翻译记录</button>
-          <button type="button" class="tab-btn" data-tab-target="maintenance" role="tab" aria-selected="false">词库与维护</button>
+          <button id="tab-features" type="button" class="tab-btn is-active" data-tab-target="features" role="tab" aria-selected="true" aria-controls="panel-features" tabindex="0">功能开关</button>
+          <button id="tab-api" type="button" class="tab-btn" data-tab-target="api" role="tab" aria-selected="false" aria-controls="panel-api" tabindex="-1">翻译接口</button>
+          <button id="tab-records" type="button" class="tab-btn" data-tab-target="records" role="tab" aria-selected="false" aria-controls="panel-records" tabindex="-1">翻译记录</button>
+          <button id="tab-maintenance" type="button" class="tab-btn" data-tab-target="maintenance" role="tab" aria-selected="false" aria-controls="panel-maintenance" tabindex="-1">词库与维护</button>
         </div>
       </section>
 
-      <section class="tab-panel is-active" data-tab-panel="features">
+      <section id="panel-features" class="tab-panel is-active" data-tab-panel="features" role="tabpanel" aria-labelledby="tab-features">
         <section class="card">
           <div class="card-head">
             <h2>页面基础汉化</h2>
           </div>
           <p class="section-desc">对 GitHub 网页中的技术说明、文档、议题及讨论正文进行就地中文汉化，严格保留代码块与排版结构。</p>
           <div class="feature-list">
-            <label for="enable_readme_translation" class="feature-item switch-row">
+            <div class="feature-item switch-row">
               <div class="feature-info">
                 <div class="feature-title-row">
-                  <strong>启用 README / About 翻译</strong>
+                  <label for="enable_readme_translation" class="feature-label">启用 README / About 翻译</label>
                   <span class="feature-badge">说明文档</span>
-                  <button type="button" class="feature-tip-trigger" aria-label="查看说明">
+                  <button type="button" class="feature-tip-trigger" aria-label="查看说明" aria-describedby="tip-enable-readme" aria-expanded="false">
                     <svg class="tip-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="currentColor">
                       <path d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8zM7.25 4.75a.75.75 0 0 1 1.5 0v3.5a.75.75 0 0 1-1.5 0v-3.5zm.75 6.25a1 1 0 1 1 0-2 1 1 0 0 1 0 2z"/>
                     </svg>
-                    <span class="tip-popover" role="tooltip">翻译仓库 README 内容区域和侧栏 About 描述，不影响代码块、链接、图片路径与 Markdown 结构。</span>
+                    <span id="tip-enable-readme" class="tip-popover" role="tooltip">翻译仓库 README 内容区域和侧栏 About 描述，不影响代码块、链接、图片路径与 Markdown 结构。</span>
                   </button>
                 </div>
               </div>
-              <span class="ios-switch-wrap">
+              <label for="enable_readme_translation" class="ios-switch-wrap">
                 <input id="enable_readme_translation" type="checkbox" class="ios-switch-input">
                 <span class="ios-switch" aria-hidden="true"></span>
-              </span>
-            </label>
+              </label>
+            </div>
 
-            <label for="enable_issue_pr_translation" class="feature-item switch-row">
+            <div class="feature-item switch-row">
               <div class="feature-info">
                 <div class="feature-title-row">
-                  <strong>启用正文翻译</strong>
+                  <label for="enable_issue_pr_translation" class="feature-label">启用正文翻译</label>
                   <span class="feature-badge">Issue / Pull Request / Release</span>
-                  <button type="button" class="feature-tip-trigger" aria-label="查看说明">
+                  <button type="button" class="feature-tip-trigger" aria-label="查看说明" aria-describedby="tip-enable-issue-pr" aria-expanded="false">
                     <svg class="tip-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="currentColor">
                       <path d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8zM7.25 4.75a.75.75 0 0 1 1.5 0v3.5a.75.75 0 0 1-1.5 0v-3.5zm.75 6.25a1 1 0 1 1 0-2 1 1 0 0 1 0 2z"/>
                     </svg>
-                    <span class="tip-popover" role="tooltip">在 Issue、Pull Request 各楼层评论和 Release 页面为正文增加“翻译”按钮，点击后仅按需翻译当前内容。</span>
+                    <span id="tip-enable-issue-pr" class="tip-popover" role="tooltip">在 Issue、Pull Request 各楼层评论和 Release 页面为正文增加“翻译”按钮，点击后仅按需翻译当前内容。</span>
                   </button>
                 </div>
               </div>
-              <span class="ios-switch-wrap">
+              <label for="enable_issue_pr_translation" class="ios-switch-wrap">
                 <input id="enable_issue_pr_translation" type="checkbox" class="ios-switch-input">
                 <span class="ios-switch" aria-hidden="true"></span>
-              </span>
-            </label>
+              </label>
+            </div>
           </div>
           <p class="hint">README 与 About 描述共用此开关和翻译接口。默认手动或按需触发，不会强行自动破坏整页英文原始排版。</p>
         </section>
@@ -78,44 +78,44 @@
           </div>
           <p class="section-desc">依托云端大语言模型（DeepSeek、OpenAI、Qwen 等）的深度理解、提炼与重写能力，提供高阶开源交互辅助。</p>
           <div class="feature-list">
-            <label for="enable_repo_tldr" class="feature-item switch-row">
+            <div class="feature-item switch-row">
               <div class="feature-info">
                 <div class="feature-title-row">
-                  <strong>启用仓库首页 AI 速读胶囊 (TL;DR)</strong>
+                  <label for="enable_repo_tldr" class="feature-label">启用仓库首页 AI 速读胶囊 (TL;DR)</label>
                   <span class="feature-badge">仓库首页</span>
-                  <button type="button" class="feature-tip-trigger" aria-label="查看说明">
+                  <button type="button" class="feature-tip-trigger" aria-label="查看说明" aria-describedby="tip-enable-tldr" aria-expanded="false">
                     <svg class="tip-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="currentColor">
                       <path d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8zM7.25 4.75a.75.75 0 0 1 1.5 0v3.5a.75.75 0 0 1-1.5 0v-3.5zm.75 6.25a1 1 0 1 1 0-2 1 1 0 0 1 0 2z"/>
                     </svg>
-                    <span class="tip-popover" role="tooltip">在开源项目 README 顶部生成结构化速读胶囊（核心定位与选型考量），秒懂项目价值，支持本地缓存秒开。</span>
+                    <span id="tip-enable-tldr" class="tip-popover" role="tooltip">在开源项目 README 顶部生成结构化速读胶囊（核心定位与选型考量），秒懂项目价值，支持本地缓存秒开。</span>
                   </button>
                 </div>
               </div>
-              <span class="ios-switch-wrap">
+              <label for="enable_repo_tldr" class="ios-switch-wrap">
                 <input id="enable_repo_tldr" type="checkbox" class="ios-switch-input">
                 <span class="ios-switch" aria-hidden="true"></span>
-              </span>
-            </label>
+              </label>
+            </div>
 
-            <label for="enable_collaboration_helper" class="feature-item switch-row">
+            <div class="feature-item switch-row">
               <div class="feature-info">
                 <div class="feature-title-row">
-                  <strong>启用协作润色助手</strong>
+                  <label for="enable_collaboration_helper" class="feature-label">启用协作润色助手</label>
                   <span class="feature-badge feature-badge--purple">输入框工具栏</span>
                   <span class="feature-badge">中文转英文</span>
-                  <button type="button" class="feature-tip-trigger" aria-label="查看说明">
+                  <button type="button" class="feature-tip-trigger" aria-label="查看说明" aria-describedby="tip-enable-collab" aria-expanded="false">
                     <svg class="tip-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="currentColor">
                       <path d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8zM7.25 4.75a.75.75 0 0 1 1.5 0v3.5a.75.75 0 0 1-1.5 0v-3.5zm.75 6.25a1 1 0 1 1 0-2 1 1 0 0 1 0 2z"/>
                     </svg>
-                    <span class="tip-popover" role="tooltip">在 Issue、Pull Request、讨论及评论输入框增加“润色转为英文”按钮，将中文草稿润色为规范开源英文（支持 Bug 反馈、功能建议、讨论回复、通用润色 4 大模式，带撤销栈保护）。</span>
+                    <span id="tip-enable-collab" class="tip-popover" role="tooltip">在 Issue、Pull Request、讨论及评论输入框增加“润色转为英文”按钮，将中文草稿润色为规范开源英文（支持 Bug 反馈、功能建议、讨论回复、通用润色 4 大模式，带撤销栈保护）。</span>
                   </button>
                 </div>
               </div>
-              <span class="ios-switch-wrap">
+              <label for="enable_collaboration_helper" class="ios-switch-wrap">
                 <input id="enable_collaboration_helper" type="checkbox" class="ios-switch-input">
                 <span class="ios-switch" aria-hidden="true"></span>
-              </span>
-            </label>
+              </label>
+            </div>
           </div>
           <p class="hint">复用“翻译接口”中的服务配置。建议选择 DeepSeek 等推理速度快的模型，获得秒级响应体验。</p>
         </section>
@@ -124,83 +124,83 @@
           <div class="card-head">
             <h2>性能与高级设置</h2>
           </div>
-          <p class="section-desc">优化请求效率、消除重复开销与 Token 消耗监控。开启“页面基础汉化”后可按需启用高级加速与调试配置。</p>
+          <p class="section-desc">优化请求效率、消除重复开销与 Token 消耗监控。开启任意上方 AI 翻译或增强功能后，可按需启用并自动保存以下高级配置。</p>
           <div class="feature-list">
-            <label for="readme_enable_repo_cache" class="feature-item switch-row">
+            <div class="feature-item switch-row">
               <div class="feature-info">
                 <div class="feature-title-row">
-                  <strong>仓库翻译缓存</strong>
+                  <label for="readme_enable_repo_cache" class="feature-label">仓库翻译缓存</label>
                   <span class="feature-badge feature-badge--green">秒开免消耗</span>
-                  <button type="button" class="feature-tip-trigger" aria-label="查看说明">
+                  <button type="button" class="feature-tip-trigger" aria-label="查看说明" aria-describedby="tip-repo-cache" aria-expanded="false">
                     <svg class="tip-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="currentColor">
                       <path d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8zM7.25 4.75a.75.75 0 0 1 1.5 0v3.5a.75.75 0 0 1-1.5 0v-3.5zm.75 6.25a1 1 0 1 1 0-2 1 1 0 0 1 0 2z"/>
                     </svg>
-                    <span class="tip-popover" role="tooltip">仓库 README 与速读胶囊未变化时，直接使用上次翻译结果，减少重复 API 请求并实现零等待秒开。</span>
+                    <span id="tip-repo-cache" class="tip-popover" role="tooltip">仓库 README、正文译文与速读胶囊未变化时，直接使用上次翻译结果，减少重复 API 请求并实现零等待秒开。</span>
                   </button>
                 </div>
               </div>
-              <span class="ios-switch-wrap">
+              <label for="readme_enable_repo_cache" class="ios-switch-wrap">
                 <input id="readme_enable_repo_cache" type="checkbox" class="ios-switch-input">
                 <span class="ios-switch" aria-hidden="true"></span>
-              </span>
-            </label>
+              </label>
+            </div>
 
-            <label for="readme_enable_progressive" class="feature-item switch-row">
+            <div class="feature-item switch-row">
               <div class="feature-info">
                 <div class="feature-title-row">
-                  <strong>分段渐进翻译</strong>
+                  <label for="readme_enable_progressive" class="feature-label">分段渐进翻译</label>
                   <span class="feature-badge">长文档加速</span>
-                  <button type="button" class="feature-tip-trigger" aria-label="查看说明">
+                  <button type="button" class="feature-tip-trigger" aria-label="查看说明" aria-describedby="tip-progressive" aria-expanded="false">
                     <svg class="tip-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="currentColor">
                       <path d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8zM7.25 4.75a.75.75 0 0 1 1.5 0v3.5a.75.75 0 0 1-1.5 0v-3.5zm.75 6.25a1 1 0 1 1 0-2 1 1 0 0 1 0 2z"/>
                     </svg>
-                    <span class="tip-popover" role="tooltip">长 README 按段落分批翻译并逐步显示，显著降低长时间等待体感。</span>
+                    <span id="tip-progressive" class="tip-popover" role="tooltip">长 README 与讨论正文按段落分批翻译并逐步显示，显著降低长时间等待体感。</span>
                   </button>
                 </div>
               </div>
-              <span class="ios-switch-wrap">
+              <label for="readme_enable_progressive" class="ios-switch-wrap">
                 <input id="readme_enable_progressive" type="checkbox" class="ios-switch-input">
                 <span class="ios-switch" aria-hidden="true"></span>
-              </span>
-            </label>
+              </label>
+            </div>
 
-            <label for="readme_enable_token_record" class="feature-item switch-row">
+            <div class="feature-item switch-row">
               <div class="feature-info">
                 <div class="feature-title-row">
-                  <strong>记录翻译消耗</strong>
+                  <label for="readme_enable_token_record" class="feature-label">记录翻译消耗</label>
                   <span class="feature-badge">用量统计</span>
-                  <button type="button" class="feature-tip-trigger" aria-label="查看说明">
+                  <button type="button" class="feature-tip-trigger" aria-label="查看说明" aria-describedby="tip-token-record" aria-expanded="false">
                     <svg class="tip-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="currentColor">
                       <path d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8zM7.25 4.75a.75.75 0 0 1 1.5 0v3.5a.75.75 0 0 1-1.5 0v-3.5zm.75 6.25a1 1 0 1 1 0-2 1 1 0 0 1 0 2z"/>
                     </svg>
-                    <span class="tip-popover" role="tooltip">记录每次翻译状态、Tokens、耗时和仓库名，用于评估调用成本（可在“翻译记录”面板查看）。</span>
+                    <span id="tip-token-record" class="tip-popover" role="tooltip">记录每次翻译状态、Tokens、耗时和仓库名，用于评估调用成本（可在“翻译记录”面板查看）。</span>
                   </button>
                 </div>
               </div>
-              <span class="ios-switch-wrap">
+              <label for="readme_enable_token_record" class="ios-switch-wrap">
                 <input id="readme_enable_token_record" type="checkbox" class="ios-switch-input">
                 <span class="ios-switch" aria-hidden="true"></span>
-              </span>
-            </label>
+              </label>
+            </div>
 
-            <label for="readme_enable_debug" class="feature-item switch-row">
+            <div class="feature-item switch-row">
               <div class="feature-info">
                 <div class="feature-title-row">
-                  <strong>翻译调试日志</strong>
+                  <label for="readme_enable_debug" class="feature-label">翻译调试日志</label>
                   <span class="feature-badge feature-badge--gray">诊断排查</span>
-                  <button type="button" class="feature-tip-trigger" aria-label="查看说明">
+                  <button type="button" class="feature-tip-trigger" aria-label="查看说明" aria-describedby="tip-debug" aria-expanded="false">
                     <svg class="tip-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="currentColor">
                       <path d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8zM7.25 4.75a.75.75 0 0 1 1.5 0v3.5a.75.75 0 0 1-1.5 0v-3.5zm.75 6.25a1 1 0 1 1 0-2 1 1 0 0 1 0 2z"/>
                     </svg>
-                    <span class="tip-popover" role="tooltip">记录批次并发、重试、未完成节点和动态重渲染信息，仅用于排查“部分完成”。默认关闭。</span>
+                    <span id="tip-debug" class="tip-popover" role="tooltip">记录批次并发、重试、未完成节点和动态重渲染信息，仅用于排查“部分完成”。默认关闭。</span>
                   </button>
                 </div>
               </div>
-              <span class="ios-switch-wrap">
+              <label for="readme_enable_debug" class="ios-switch-wrap">
                 <input id="readme_enable_debug" type="checkbox" class="ios-switch-input">
                 <span class="ios-switch" aria-hidden="true"></span>
-              </span>
-            </label>
+              </label>
+            </div>
           </div>
         </section>
 
@@ -220,7 +220,7 @@
         </div>
       </section>
 
-      <section class="tab-panel" data-tab-panel="api">
+      <section id="panel-api" class="tab-panel" data-tab-panel="api" role="tabpanel" aria-labelledby="tab-api">
         <section class="card">
           <div class="field">
             <label for="readme_provider">翻译服务</label>
@@ -250,12 +250,12 @@
           <div class="field">
             <label for="readme_deepl_api_url">API 地址</label>
             <input id="readme_deepl_api_url" type="url" placeholder="https://api-free.deepl.com/v2/translate">
-            <p class="hint">DeepL Free 默认地址：`api-free.deepl.com`，Pro 账号可改为 `api.deepl.com`。</p>
+            <p class="hint">DeepL Free 默认地址：<code>api-free.deepl.com</code>，Pro 账号可改为 <code>api.deepl.com</code>。</p>
           </div>
           <div class="field">
             <label for="readme_deepl_api_key">API Key</label>
             <input id="readme_deepl_api_key" type="password" placeholder="DeepL API Key">
-            <p class="hint">在 DeepL 控制台生成，通常以 `:fx` 结尾（Free 套餐）。</p>
+            <p class="hint">在 DeepL 控制台生成，通常以 <code>:fx</code> 结尾（Free 套餐）。</p>
           </div>
         </section>
 
@@ -292,7 +292,7 @@
           <div class="field">
             <label for="readme_azure_region">Region</label>
             <input id="readme_azure_region" type="text" placeholder="例如：eastasia">
-            <p class="hint">单服务 Global 资源可留空；多服务资源请填写，如 `eastasia`、`koreacentral`。</p>
+            <p class="hint">单服务 Global 资源可留空；多服务资源请填写，如 <code>eastasia</code>、<code>koreacentral</code>。</p>
           </div>
         </section>
 
@@ -303,7 +303,7 @@
           <div class="field">
             <label for="readme_qwen_mt_api_url">API 地址</label>
             <input id="readme_qwen_mt_api_url" type="url" placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions">
-            <p class="hint">Qwen-MT 是专用机器翻译模型，默认使用 OpenAI 兼容 Chat Completions 地址，并通过 `translation_options` 指定翻译目标。</p>
+            <p class="hint">Qwen-MT 是专用机器翻译模型，默认使用 OpenAI 兼容 Chat Completions 地址，并通过 <code>translation_options</code> 指定翻译目标。</p>
           </div>
           <div class="field">
             <label for="readme_qwen_mt_api_key">API Key</label>
@@ -313,7 +313,7 @@
           <div class="field">
             <label for="readme_qwen_mt_model">模型</label>
             <input id="readme_qwen_mt_model" type="text" placeholder="qwen-mt-turbo">
-            <p class="hint">默认使用 `qwen-mt-turbo`，可按平台实际可用模型和额度调整。</p>
+            <p class="hint">默认使用 <code>qwen-mt-turbo</code>，可按平台实际可用模型和额度调整。</p>
           </div>
         </section>
 
@@ -365,7 +365,7 @@
           <div class="field">
             <label for="readme_openai_api_url">API 地址</label>
             <input id="readme_openai_api_url" type="url" placeholder="https://api.openai.com/v1/chat/completions">
-            <p class="hint">选择上方厂商后会自动预填官方 base URL 与模型。自定义 OpenAI 兼容接口也可填完整 `/chat/completions` 地址。为通过商店审核并降低权限风险，默认仅支持 HTTPS（本地 localhost 可用 HTTP）。</p>
+            <p class="hint">选择上方厂商后会自动预填官方 base URL 与模型。自定义 OpenAI 兼容接口也可填完整 <code>/chat/completions</code> 地址。为通过商店审核并降低权限风险，默认仅支持 HTTPS（本地 localhost 可用 HTTP）。</p>
           </div>
           <div class="field">
             <label for="readme_openai_api_key">API Key</label>
@@ -381,18 +381,19 @@
         </section>
 
         <section class="card connection-test">
-          <button id="testConnection" type="button" class="btn btn-test btn-inline">测试连通性</button>
+          <div class="api-action-bar">
+            <button type="button" class="btn btn-ghost" data-reset-readme-defaults>恢复默认值</button>
+            <div class="api-action-primary">
+              <button id="testConnection" type="button" class="btn btn-test">测试连通性</button>
+              <button type="submit" class="btn btn-primary">保存设置</button>
+            </div>
+          </div>
           <p id="testStatus" class="status status-context" aria-live="polite"></p>
-          <p class="hint">点击后会用当前表单配置发送一次最小测试请求，不会修改页面内容。首次测试某个 API 域名时，浏览器会弹出域名访问授权提示。若返回 401/403/429，请先检查 API Key 权限、额度和模型名。</p>
+          <p class="hint">建议顺序：填好接口后先点“测试连通性”验证（不保存配置），通过后再点“保存设置”生效。首次请求新域名时浏览器会弹出授权提示。</p>
         </section>
-
-        <div class="panel-actions">
-          <button type="submit" class="btn btn-primary">保存设置</button>
-          <button type="button" class="btn btn-ghost" data-reset-readme-defaults>恢复默认值</button>
-        </div>
       </section>
 
-      <section class="tab-panel" data-tab-panel="records">
+      <section id="panel-records" class="tab-panel" data-tab-panel="records" role="tabpanel" aria-labelledby="tab-records">
         <section class="card history">
           <div class="history-head">
             <h2>翻译记录</h2>
@@ -417,7 +418,7 @@
       <p id="status" class="status status-page" aria-live="polite"></p>
     </form>
 
-      <section class="tab-panel maintenance-panel" data-tab-panel="maintenance">
+      <section id="panel-maintenance" class="tab-panel maintenance-panel" data-tab-panel="maintenance" role="tabpanel" aria-labelledby="tab-maintenance">
         <section class="card">
           <h2>中文 README 与漏译记录</h2>
           <label class="maintenance-check"><input id="prefer_chinese_readme" type="checkbox"> <span>优先显示仓库已有的中文 README</span></label>
@@ -443,6 +444,11 @@
           <input id="entrySearch" type="search" placeholder="搜索原文、译文或范围" aria-label="搜索自定义词条">
           <p id="entrySummary" class="hint"></p>
           <ul id="customEntryList" class="maintenance-list"></ul>
+          <div id="entryPager" class="history-pager" hidden>
+            <button id="entryPrev" type="button" class="btn btn-ghost btn-mini">上一页</button>
+            <span id="entryPageInfo" class="history-page-info"></span>
+            <button id="entryNext" type="button" class="btn btn-ghost btn-mini">下一页</button>
+          </div>
           <div class="maintenance-actions">
             <button id="exportEntries" type="button" class="btn btn-ghost btn-mini">导出词库</button>
             <label class="btn btn-ghost btn-mini maintenance-file-btn">导入词库 <input id="importEntries" type="file" accept=".json,application/json"></label>

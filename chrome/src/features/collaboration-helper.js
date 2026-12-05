@@ -457,8 +457,10 @@ Strict rules:
         closeCollaborationModal();
 
         const initialDraft = (textarea?.value || '').trim();
+        const openerEl = document.activeElement;
         let activeMode = detectDefaultCollaborationMode(textarea);
         let isBusy = false;
+        let polishSeq = 0;
 
         const overlay = document.createElement('div');
         overlay.className = 'ghcn-collab-overlay';
@@ -466,16 +468,19 @@ Strict rules:
 
         const modal = document.createElement('div');
         modal.className = 'ghcn-collab-modal';
+        modal.setAttribute('role', 'dialog');
+        modal.setAttribute('aria-modal', 'true');
+        modal.setAttribute('aria-labelledby', 'ghcn-collab-dialog-title');
 
         // Header
         const header = document.createElement('div');
         header.className = 'ghcn-collab-header';
         header.innerHTML = `
             <div class="ghcn-collab-title-wrap">
-                <h3 class="ghcn-collab-title"><span class="ghcn-collab-title-icon" aria-hidden="true">${COLLAB_ICONS.sparkle}</span> GitHub 协作润色助手</h3>
+                <h3 id="ghcn-collab-dialog-title" class="ghcn-collab-title"><span class="ghcn-collab-title-icon" aria-hidden="true">${COLLAB_ICONS.sparkle}</span> GitHub 协作润色助手</h3>
                 <p class="ghcn-collab-subtitle">将中文草稿润色为规范、地道的开源英文 Markdown</p>
             </div>
-            <button type="button" class="ghcn-collab-close" title="关闭 (Esc)">×</button>
+            <button type="button" class="ghcn-collab-close" title="关闭 (Esc)" aria-label="关闭 (Esc)">×</button>
         `;
 
         // Mode switch tabs
@@ -488,11 +493,14 @@ Strict rules:
             modeBtn.dataset.mode = mode.id;
             modeBtn.title = mode.desc;
             modeBtn.textContent = mode.label;
+            modeBtn.setAttribute('aria-pressed', mode.id === activeMode ? 'true' : 'false');
             modeBtn.addEventListener('click', () => {
                 if (isBusy || activeMode === mode.id) return;
                 activeMode = mode.id;
                 modeBar.querySelectorAll('.ghcn-collab-mode-btn').forEach((btn) => {
-                    btn.classList.toggle('is-active', btn.dataset.mode === activeMode);
+                    const active = btn.dataset.mode === activeMode;
+                    btn.classList.toggle('is-active', active);
+                    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
                 });
                 if (draftArea.value.trim()) {
                     triggerPolish();
@@ -587,6 +595,12 @@ Strict rules:
         overlay.appendChild(modal);
 
         // Polish runner
+        const setModeButtonsDisabled = (disabled) => {
+            modeBar.querySelectorAll('.ghcn-collab-mode-btn').forEach((btn) => {
+                btn.disabled = disabled;
+            });
+        };
+
         const triggerPolish = async () => {
             const draft = draftArea.value.trim();
             if (!draft) {
@@ -596,21 +610,26 @@ Strict rules:
                 return;
             }
 
+            const seq = ++polishSeq;
+            const requestMode = activeMode;
             isBusy = true;
             statusEl.className = 'ghcn-collab-status';
             statusEl.innerHTML = '<span class="ghcn-collab-spinner"></span> 正在思考并组织 Markdown 结构...';
             polishBtn.disabled = true;
             applyBtn.disabled = true;
             copyBtn.disabled = true;
+            setModeButtonsDisabled(true);
 
             try {
-                const result = await polishCollaborationDraft(draft, activeMode);
+                const result = await polishCollaborationDraft(draft, requestMode);
+                if (!overlay.isConnected || seq !== polishSeq) return;
                 previewArea.value = result.text;
                 statusEl.className = 'ghcn-collab-status is-success';
                 statusEl.textContent = `润色完成（消耗 ${result.tokens} tokens，耗时 ${Math.round(result.durationMs)}ms）`;
                 applyBtn.disabled = false;
                 copyBtn.disabled = false;
             } catch (error) {
+                if (!overlay.isConnected || seq !== polishSeq) return;
                 statusEl.className = 'ghcn-collab-status is-error';
                 statusEl.textContent = `润色失败: ${normalizeRuntimeErrorMessage(error)}`;
                 if (previewArea.value.trim()) {
@@ -618,8 +637,11 @@ Strict rules:
                     copyBtn.disabled = false;
                 }
             } finally {
-                isBusy = false;
-                polishBtn.disabled = false;
+                if (seq === polishSeq) {
+                    isBusy = false;
+                    polishBtn.disabled = false;
+                    setModeButtonsDisabled(false);
+                }
             }
         };
 
@@ -684,9 +706,13 @@ Strict rules:
         window.addEventListener('keydown', keyHandler);
 
         const cleanupListeners = () => {
+            polishSeq += 1;
             window.clearTimeout(copyResetTimer);
             copyResetTimer = 0;
             window.removeEventListener('keydown', keyHandler);
+            if (openerEl && openerEl.isConnected && typeof openerEl.focus === 'function') {
+                openerEl.focus();
+            }
         };
         const originalRemove = overlay.remove.bind(overlay);
         overlay.remove = () => {
@@ -811,6 +837,66 @@ Strict rules:
     function injectCollaborationControlStyles() {
         if (document.getElementById('ghcn-collab-style')) return;
 
+        const renderDarkScopeCss = (scopes, indent = '            ') => {
+            const s = (target) => scopes.map((scope) => `${scope} ${target}`).join(`,\n${indent}`);
+            return `
+${indent}${s('.ghcn-collab-btn')} {
+${indent}    background-color: var(--button-default-bgColor-rest, #21262d) !important;
+${indent}    border-color: var(--button-default-borderColor-rest, rgba(240, 246, 252, 0.1)) !important;
+${indent}    color: var(--button-default-fgColor-rest, #c9d1d9) !important;
+${indent}}
+${indent}${s('.ghcn-collab-btn:hover')} {
+${indent}    background-color: var(--button-default-bgColor-hover, #30363d) !important;
+${indent}    border-color: var(--button-default-borderColor-hover, #8b949e) !important;
+${indent}    color: var(--button-default-fgColor-rest, #ffffff) !important;
+${indent}}
+${indent}${s('.ghcn-collab-btn .ghcn-collab-btn-icon')},
+${indent}${s('.ghcn-collab-title-icon')} {
+${indent}    color: #a371f7 !important;
+${indent}}
+${indent}${s('.ghcn-collab-modal')} {
+${indent}    background: var(--bgColor-default, #0d1117);
+${indent}    color: var(--fgColor-default, #e6edf3);
+${indent}    border-color: var(--borderColor-default, #30363d);
+${indent}}
+${indent}${s('.ghcn-collab-header')},
+${indent}${s('.ghcn-collab-col-header')},
+${indent}${s('.ghcn-collab-footer')} {
+${indent}    background: var(--bgColor-muted, #161b22);
+${indent}    border-color: var(--borderColor-muted, #30363d);
+${indent}}
+${indent}${s('.ghcn-collab-modes')},
+${indent}${s('.ghcn-collab-body')},
+${indent}${s('.ghcn-collab-textarea')} {
+${indent}    background: var(--bgColor-default, #0d1117);
+${indent}    color: var(--fgColor-default, #e6edf3);
+${indent}    border-color: var(--borderColor-muted, #30363d);
+${indent}}
+${indent}${s('.ghcn-collab-title')} {
+${indent}    color: var(--fgColor-default, #e6edf3);
+${indent}}
+${indent}${s('.ghcn-collab-subtitle')},
+${indent}${s('.ghcn-collab-col-header')},
+${indent}${s('.ghcn-collab-status')},
+${indent}${s('.ghcn-collab-close')} {
+${indent}    color: var(--fgColor-muted, #848d97);
+${indent}}
+${indent}${s('.ghcn-collab-close:hover')} {
+${indent}    background: rgba(255, 255, 255, 0.08);
+${indent}    color: var(--fgColor-default, #e6edf3);
+${indent}}
+${indent}${s('.ghcn-collab-mode-btn')},
+${indent}${s('.ghcn-collab-action-btn:not(.ghcn-collab-action-btn--primary):not(.ghcn-collab-action-btn--apply)')} {
+${indent}    background: var(--button-default-bgColor-rest, #21262d);
+${indent}    border-color: var(--button-default-borderColor-rest, rgba(240, 246, 252, 0.1));
+${indent}    color: var(--fgColor-default, #e6edf3);
+${indent}}
+${indent}${s('.ghcn-collab-spinner')} {
+${indent}    border-color: #a371f7;
+${indent}    border-right-color: transparent;
+${indent}}`;
+        };
+
         const style = document.createElement('style');
         style.id = 'ghcn-collab-style';
         style.textContent = `
@@ -868,19 +954,6 @@ Strict rules:
                 top: -3.5px;
                 vertical-align: middle;
                 align-self: center;
-            }
-            [data-color-mode="dark"] .ghcn-collab-btn {
-                background-color: var(--button-default-bgColor-rest, #21262d) !important;
-                border-color: var(--button-default-borderColor-rest, rgba(240, 246, 252, 0.1)) !important;
-                color: var(--button-default-fgColor-rest, #c9d1d9) !important;
-            }
-            [data-color-mode="dark"] .ghcn-collab-btn:hover {
-                background-color: var(--button-default-bgColor-hover, #30363d) !important;
-                border-color: var(--button-default-borderColor-hover, #8b949e) !important;
-                color: var(--button-default-fgColor-rest, #ffffff) !important;
-            }
-            [data-color-mode="dark"] .ghcn-collab-btn .ghcn-collab-btn-icon {
-                color: #a371f7 !important;
             }
             .ghcn-collab-fallback-bar {
                 display: flex;
@@ -957,7 +1030,7 @@ Strict rules:
                 transition: background-color 0.15s, color 0.15s;
             }
             .ghcn-collab-close:hover {
-                background: rgba(0, 0, 0, 0.08);
+                background: rgba(128, 128, 128, 0.14);
                 color: var(--fgColor-default, #1f2328);
             }
             .ghcn-collab-title-icon {
@@ -985,9 +1058,13 @@ Strict rules:
                 transition: all 0.15s ease;
                 white-space: nowrap;
             }
-            .ghcn-collab-mode-btn:hover {
+            .ghcn-collab-mode-btn:hover:not(:disabled) {
                 background: var(--button-default-bgColor-hover, #f3f4f6);
                 border-color: var(--borderColor-default, #d0d7de);
+            }
+            .ghcn-collab-mode-btn:disabled {
+                cursor: not-allowed;
+                opacity: 0.6;
             }
             .ghcn-collab-mode-btn.is-active {
                 background: var(--fgColor-default, #1f2328);
@@ -1050,6 +1127,8 @@ Strict rules:
                 display: flex;
                 align-items: center;
                 justify-content: space-between;
+                gap: 12px;
+                flex-wrap: wrap;
                 padding: 12px 20px;
                 background: var(--bgColor-muted, #f6f8fa);
                 border-top: 1px solid var(--borderColor-muted, #d8dee4);
@@ -1066,10 +1145,10 @@ Strict rules:
                 max-width: 50%;
             }
             .ghcn-collab-status.is-error {
-                color: #cf222e;
+                color: var(--fgColor-danger, #cf222e);
             }
             .ghcn-collab-status.is-success {
-                color: #1a7f37;
+                color: var(--fgColor-success, #1a7f37);
             }
             .ghcn-collab-spinner {
                 display: inline-block;
@@ -1088,6 +1167,7 @@ Strict rules:
                 display: flex;
                 align-items: center;
                 gap: 10px;
+                flex-wrap: wrap;
             }
             .ghcn-collab-action-btn {
                 border: 1px solid var(--borderColor-default, #d0d7de);
@@ -1128,6 +1208,33 @@ Strict rules:
             .ghcn-collab-action-btn--apply:hover:not(:disabled) {
                 background: #1a7f37;
                 color: #ffffff;
+            }
+${renderDarkScopeCss(['[data-color-mode="dark"]', '[data-color-mode="light"][data-light-theme*="dark"]'])}
+            @media (prefers-color-scheme: dark) {${renderDarkScopeCss(['[data-color-mode="auto"]:not([data-dark-theme*="light"])'], '                ')}
+            }
+            @media (prefers-color-scheme: light) {${renderDarkScopeCss(['[data-color-mode="auto"][data-light-theme*="dark"]'], '                ')}
+            }
+            @media (max-width: 720px) {
+                .ghcn-collab-overlay {
+                    padding: 10px;
+                }
+                .ghcn-collab-modal {
+                    height: 92vh;
+                }
+                .ghcn-collab-body {
+                    flex-direction: column;
+                }
+                .ghcn-collab-col {
+                    border-right: none;
+                    border-bottom: 1px solid var(--borderColor-muted, #d8dee4);
+                }
+                .ghcn-collab-col:last-child {
+                    border-bottom: none;
+                }
+                .ghcn-collab-status {
+                    max-width: 100%;
+                    width: 100%;
+                }
             }
         `;
         document.head.appendChild(style);

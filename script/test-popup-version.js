@@ -7,7 +7,7 @@ const assert = require('assert');
 
 const popupCss = fs.readFileSync(path.resolve(__dirname, '../chrome/popup/popup.css'), 'utf8');
 const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf8'));
-const expectedVersion = '3.1.5';
+const expectedVersion = '3.1.6';
 const manifests = ['chrome', 'edge', 'firefox'].map((browser) => ({
   browser,
   manifest: JSON.parse(fs.readFileSync(path.resolve(__dirname, `../${browser}/manifest.json`), 'utf8')),

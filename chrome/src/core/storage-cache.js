@@ -204,11 +204,21 @@
     }
 
     function trimEntriesToByteBudget(entries, maxBytes) {
-        const result = Array.isArray(entries) ? [...entries] : [];
-        while (result.length > 1 && estimateJsonUtf8Bytes(result) > maxBytes) {
-            result.pop();
+        const list = Array.isArray(entries) ? [...entries] : [];
+        if (list.length <= 1 || estimateJsonUtf8Bytes(list) <= maxBytes) {
+            return list;
         }
-        return result;
+        const entrySizes = list.map((item) => estimateJsonUtf8Bytes(item) + 1);
+        let totalBytes = 2 + entrySizes.reduce((sum, size) => sum + size, 0);
+        while (list.length > 1 && totalBytes > maxBytes) {
+            list.pop();
+            totalBytes -= entrySizes.pop() || 0;
+        }
+        // 精确校验最终外层封装字节，处理转义字符或边界差异
+        while (list.length > 1 && estimateJsonUtf8Bytes(list) > maxBytes) {
+            list.pop();
+        }
+        return list;
     }
 
     function isQuotaExceededError(error) {
@@ -218,17 +228,23 @@
 
     async function setLocalValueWithQuotaRetry(key, entries, trimFn) {
         let candidate = entries;
-        try {
-            await setLocalValue(key, candidate);
-            return candidate;
-        } catch (error) {
-            if (!isQuotaExceededError(error) || !Array.isArray(candidate) || candidate.length <= 1) {
-                throw error;
+        for (let attempt = 0; attempt < 8; attempt += 1) {
+            try {
+                await setLocalValue(key, candidate);
+                return candidate;
+            } catch (error) {
+                if (!isQuotaExceededError(error) || !Array.isArray(candidate) || candidate.length <= 1) {
+                    throw error;
+                }
+                const nextCandidate = trimFn(candidate);
+                if (!Array.isArray(nextCandidate) || nextCandidate.length >= candidate.length) {
+                    throw error;
+                }
+                candidate = nextCandidate;
             }
-            candidate = trimFn(candidate);
-            await setLocalValue(key, candidate);
-            return candidate;
         }
+        await setLocalValue(key, candidate);
+        return candidate;
     }
 
     async function ensureRepoCacheLoaded() {

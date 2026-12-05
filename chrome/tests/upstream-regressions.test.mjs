@@ -269,7 +269,7 @@ test('repository About descriptions support hashed SidebarAbout CSS-module class
     assert.match(content, /const translationTasks = \[\];/, `${browser}: About 与 README 应使用独立并行任务`);
     assert.match(content, /await Promise\.all\(translationTasks\)/, `${browser}: About 与 README 不应串行等待`);
     assert.match(content, /TRANSLATION_CONCURRENCY: 3/, `${browser}: README 应限制并发请求数`);
-    assert.match(content, /async function mapWithConcurrency\(items, concurrency, worker\)/, `${browser}: README 并发调度器缺失`);
+    assert.match(content, /async function mapWithConcurrency\(items, concurrency, worker(?:,\s*options\s*=\s*\{\})?\)/, `${browser}: README 并发调度器缺失`);
     assert.match(content, /translateRepoAboutDescription/, `${browser}: About 描述翻译入口缺失`);
   }
 });
@@ -798,5 +798,135 @@ test('locals.js audit regex fixes preserve English prose and translate exact met
       '您的代码空间“dev”将更新机器类型为：“4 核，16 GB 内存，32 GB 存储”。更改将在下次启动代码空间时生效。',
       browser,
     );
+  }
+});
+
+test('latest upstream sync (#832/#835/#836/#839/#840/#854 & 9945608) routes, selectors, and locales stay in sync across browsers', () => {
+  const publicSkipSelectors = [
+    'header div[class*="searchButtonGroup"] span[class*="placeholder__"]:not(:has(kbd))',
+    'a[data-hovercard-type="user"]',
+    'a.user-mention',
+  ];
+  const expectedCharacterDataPages = [
+    'orgs/settings/rules/insights',
+    'orgs/settings/actions/rules/insights',
+    'repository/settings/actions/rules/insights',
+    'settings/issue-fields',
+  ];
+
+  for (const [browser, localeFile] of locales) {
+    const i18n = loadLocale(localeFile);
+    const zh = i18n['zh-CN'];
+    const source = readFileSync(contentScripts.find(([name]) => name === browser)[1], 'utf8');
+    const fnCode = [
+      extractRuntimeFunction(source, 'isFallbackRepositoryPath'),
+      extractRuntimeFunction(source, 'detectPageType'),
+    ].join('\n');
+
+    const checkRoute = (pathname, repoNwo = '') => {
+      const ctx = {
+        URL,
+        URLSearchParams,
+        I18N: i18n,
+        CONFIG: {
+          LANG: 'zh-CN',
+          PAGE_MAP: {
+            'github.com': 'github',
+            'gist.github.com': 'gist',
+            'www.githubstatus.com': 'status',
+            'skills.github.com': 'skills',
+            'education.github.com': 'education',
+          },
+          SPECIAL_SITES: ['gist', 'status', 'skills', 'education'],
+        },
+        window: { location: { href: `https://github.com${pathname}`, hostname: 'github.com', pathname } },
+        document: {
+          body: { classList: { contains: () => false } },
+          head: {
+            querySelector: (sel) => (repoNwo && sel.includes('octolytics-dimension-repository_nwo') ? { content: repoNwo } : null),
+          },
+        },
+      };
+      createContext(ctx);
+      runInContext(fnCode, ctx);
+      return ctx.detectPageType();
+    };
+
+    for (const sel of publicSkipSelectors) {
+      assert.ok(i18n.conf.ignoreSelectorPage['*'].includes(sel), `${browser}: ignoreSelectorPage['*'] missing ${sel}`);
+      assert.ok(i18n.conf.ignoreMutationSelectorPage['*'].includes(sel), `${browser}: ignoreMutationSelectorPage['*'] missing ${sel}`);
+    }
+    assert.ok(i18n.conf.ignoreSelectorPage['page-profile'].includes('article.markdown-body'), browser);
+    assert.ok(i18n.conf.ignoreMutationSelectorPage['page-profile'].includes('article.markdown-body'), browser);
+    assert.ok(i18n.conf.ignoreSelectorPage['repository/settings/codespaces'].includes('#days'), browser);
+    assert.ok(i18n.conf.ignoreMutationSelectorPage['repository/settings/codespaces'].includes('#days'), browser);
+
+    for (const page of expectedCharacterDataPages) {
+      assert.ok(i18n.conf.characterDataPage.includes(page), `${browser}: characterDataPage missing ${page}`);
+    }
+
+    assert.equal(checkRoute('/orgs/acme/settings/rules/insights'), 'orgs/settings/rules/insights', browser);
+    assert.equal(checkRoute('/orgs/acme/settings/actions/rules/insights'), 'orgs/settings/actions/rules/insights', browser);
+    assert.equal(checkRoute('/owner/repo/settings/actions/rules', 'owner/repo'), 'repository/settings/actions/rules', browser);
+    assert.equal(checkRoute('/owner/repo/settings/actions/rules/insights', 'owner/repo'), 'repository/settings/actions/rules/insights', browser);
+    assert.equal(checkRoute('/settings/issue-types'), 'settings/issue-types', browser);
+    assert.equal(checkRoute('/settings/issue-fields'), 'settings/issue-fields', browser);
+    assert.equal(checkRoute('/account/enterprises/new'), 'account/enterprises/new', browser);
+    assert.equal(checkRoute('/account/enterprises/new/step'), false, browser);
+
+    assert.equal(zh['settings/issue-types'].static['New type'], '新建类型', browser);
+    assert.equal(translate(zh['settings/issue-types'].regexp, '3 types'), '3 种类型', browser);
+    assert.equal(translate(zh['settings/issue-types'].title.regexp, 'Settings · Issue Types · Bug · Edit'), '设置 · 议题类型 · Bug · 编辑', browser);
+
+    assert.equal(zh['settings/issue-fields'].static['New field'], '新建字段', browser);
+    assert.equal(zh['settings/issue-fields'].static['Pin to issues'], '固定到议题', browser);
+    assert.equal(translate(zh['settings/issue-fields'].title.regexp, 'Settings · Issue Fields · Priority · Create'), '设置 · 议题字段 · Priority · 新建', browser);
+
+    assert.equal(zh['account/enterprises/new'].static['30-day free trial'], '免费试用 30 天', browser);
+    assert.equal(zh['account/enterprises/new'].title.static['Choose an Enterprise plan'], '选择企业套餐', browser);
+
+    for (const insightPage of ['orgs/settings/rules/insights', 'orgs/settings/actions/rules/insights', 'repository/settings/actions/rules/insights']) {
+      assert.equal(zh[insightPage].static['Repository ruleset insights'], '仓库规则集洞察', `${browser}: ${insightPage}`);
+      assert.equal(translate(zh[insightPage].regexp, 'Activity on main'), '活动于 main', `${browser}: ${insightPage}`);
+    }
+    assert.equal(zh['orgs/settings/rules/insights'].title.static['Rule insights'], '规则洞察', browser);
+    assert.equal(zh['repository/settings/actions/rules'].static['New actions policy'], '新建 Actions 策略', browser);
+    assert.equal(translate(zh['repository/settings/actions/rules'].title.regexp, 'Settings · Ruleset · ci'), '设置 · Actions 策略 · ci', browser);
+
+    assert.equal(zh['repository/issues'].static['Edit Labels'], '编辑标签', browser);
+    assert.equal(zh['repository/issues'].static['Edit Relationships'], '编辑关系', browser);
+    assert.equal(zh['repository/issues'].static['Back to repository selection'], '返回仓库选择', browser);
+    assert.equal(zh['repository/issues'].static['create a branch'], '创建分支', browser);
+
+    assert.equal(zh['repository/pull'].static['opened'], '打开于', browser);
+    assert.equal(zh['repository/pull'].static['Base branch:'], '基础分支：', browser);
+    assert.equal(zh['repository/pull'].static['Gathering the council of rubber ducks…'], '正在召集橡皮鸭开会…', browser);
+    assert.equal(translate(zh['repository/pull'].regexp, '1,234 additional commits'), '另有 1,234 个提交', browser);
+    assert.equal(translate(zh['repository/pull'].regexp, 'Request up to 15 reviewers'), '最多可请求 15 位审查者', browser);
+    assert.equal(
+      translate(zh['repository/pull'].regexp, '2 workflows approval pending. Checks awaiting conflict resolution'),
+      '2 个工作流等待批准。检查将在解决冲突后继续',
+      browser,
+    );
+
+    assert.equal(zh['repository/settings/codespaces'].static['Select days'], '选择星期', browser);
+    assert.equal(translate(zh['repository/settings/codespaces'].regexp, '9:00 AM, 5:30 PM'), '上午 9:00、下午 5:30', browser);
+    assert.equal(zh['repository/settings/security_analysis'].static['AI Scan'], 'AI 扫描', browser);
+    assert.equal(zh['repository/settings/security_analysis'].static['Submission requirements'], '提交要求', browser);
+    assert.equal(
+      translate(zh['repository/settings/security_analysis'].title.regexp, 'Private vulnerability reporting · Advanced Security · owner/repo'),
+      '私下漏洞报告 · 高级安全 · owner/repo',
+      browser,
+    );
+    assert.equal(zh['repository/settings/hooks'].static['Deliveries'], '交付记录', browser);
+    assert.equal(zh['repository/settings/copilot/code_review'].static['Maximum review effort'], '最高审查力度', browser);
+    assert.equal(zh['repository/settings/copilot/coding_agent'].static['Rule to add'], '要添加的规则', browser);
+    assert.equal(zh['repository/settings/environments'].static['agent secrets page'], '智能体机密页面管理', browser);
+    assert.equal(zh['repository/settings/secrets'].static['Agents secrets'], '智能体机密', browser);
+    assert.equal(zh['orgs/settings/dependabot_rules'].static['Dismiss package malware alerts'], '忽略软件包恶意软件警报', browser);
+    assert.equal(zh['repository/projects'].static['Repository projects'], '仓库项目', browser);
+
+    assert.equal(zh['repository/issues-sidebar'].static['Assigned to me'], '分配给我', browser);
+    assert.equal(zh.public.static['There are no projects linked to this repository.'], '尚无关联到此仓库的项目。', browser);
   }
 });

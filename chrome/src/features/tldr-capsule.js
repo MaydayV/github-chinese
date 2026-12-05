@@ -232,12 +232,16 @@
         const sourceHash = getTldrSourceHash(readmeRoot);
 
         let btn = document.querySelector('[data-ghcn-tldr="header-btn"]');
+        let wasActive = false;
+        let wasLoading = false;
         if (btn) {
             btn.__ghcnTldrOnToggle = onToggle;
             btn.dataset.sourceHash = sourceHash;
             if (btn.parentElement === headerActions.container && btn.nextElementSibling === headerActions.beforeEl) {
                 return btn;
             }
+            wasActive = Boolean(btn.classList?.contains('is-active'));
+            wasLoading = Boolean(btn.classList?.contains('is-loading'));
             btn.remove();
         }
 
@@ -246,6 +250,9 @@
         btn.setAttribute('data-component', 'Button');
         btn.setAttribute('data-size', 'small');
         btn.className = 'ghcn-tldr-header-btn btn btn-sm Button--primary Button--small Button tooltipped tooltipped-w';
+        if (wasActive) btn.classList.add('is-active');
+        if (wasLoading) btn.classList.add('is-loading');
+        btn.setAttribute('aria-expanded', wasActive ? 'true' : 'false');
         btn.setAttribute('aria-label', 'AI 项目速读 (TL;DR)');
         btn.title = 'AI 项目速读 (TL;DR)';
         btn.dataset.ghcnTldr = 'header-btn';
@@ -372,7 +379,8 @@
                 try {
                     await executeTldrGeneration(card, repoInfo, readmeRoot, sourceHash);
                 } finally {
-                    btn.classList.remove('is-loading');
+                    const liveHeaderBtn = document.querySelector('[data-ghcn-tldr="header-btn"]') || btn;
+                    liveHeaderBtn.classList.remove('is-loading');
                 }
             }
         });
@@ -640,13 +648,14 @@
 
         const refreshBtn = card.querySelector('[data-ghcn-tldr-action="refresh"]');
         refreshBtn?.addEventListener('click', async () => {
-            const headerBtn = document.querySelector('[data-ghcn-tldr="header-btn"]');
-            headerBtn?.classList.add('is-loading');
+            const startHeaderBtn = document.querySelector('[data-ghcn-tldr="header-btn"]');
+            startHeaderBtn?.classList.add('is-loading');
             refreshBtn?.classList.add('is-loading');
             try {
                 await executeTldrGeneration(card, repoInfo, readmeRoot, sourceHash);
             } finally {
-                headerBtn?.classList.remove('is-loading');
+                const liveHeaderBtn = document.querySelector('[data-ghcn-tldr="header-btn"]') || startHeaderBtn;
+                liveHeaderBtn?.classList.remove('is-loading');
                 refreshBtn?.classList.remove('is-loading');
             }
         });
@@ -780,10 +789,12 @@
             if (!isGenValid()) return;
 
             renderTldrContent(card, summaryText, repoInfo, readmeRoot, activeSourceHash, false);
-            if (headerBtn) {
-                headerBtn.classList.remove('is-loading');
-                headerBtn.classList.add('is-active');
-                headerBtn.setAttribute('aria-expanded', 'true');
+            const liveHeaderBtn = document.querySelector('[data-ghcn-tldr="header-btn"]') || headerBtn;
+            if (liveHeaderBtn) {
+                const isCardVisible = card.style.display !== 'none';
+                liveHeaderBtn.classList.remove('is-loading');
+                liveHeaderBtn.classList.toggle('is-active', isCardVisible);
+                liveHeaderBtn.setAttribute('aria-expanded', isCardVisible ? 'true' : 'false');
             }
         } catch (error) {
             if (!isTldrContextInvalidated(error)) {
@@ -791,8 +802,9 @@
             }
             if (!isGenValid()) return;
             renderTldrError(card, normalizeRuntimeErrorMessage(error), repoInfo, readmeRoot, activeSourceHash);
-            if (headerBtn) {
-                headerBtn.classList.remove('is-loading');
+            const liveHeaderBtn = document.querySelector('[data-ghcn-tldr="header-btn"]') || headerBtn;
+            if (liveHeaderBtn) {
+                liveHeaderBtn.classList.remove('is-loading');
             }
         } finally {
             if (genSeq === tldrRuntime.genSeq) {
@@ -805,6 +817,55 @@
 
     function injectTldrCapsuleStyles() {
         if (document.getElementById('ghcn-tldr-style')) return;
+
+        const renderTldrDarkScopeCss = (scopes, indent = '            ') => {
+            const s = (target) => scopes.map((scope) => `${scope} ${target}`).join(`,\n${indent}`);
+            return `
+${indent}${s('.ghcn-tldr-header-btn')} {
+${indent}    background-color: var(--button-primary-bgColor-rest, #238636) !important;
+${indent}    border-color: var(--button-primary-borderColor-rest, rgba(240, 246, 252, 0.1)) !important;
+${indent}    color: var(--button-primary-fgColor-rest, #ffffff) !important;
+${indent}}
+${indent}${s('.ghcn-tldr-header-btn:hover')} {
+${indent}    background-color: var(--button-primary-bgColor-hover, #2ea043) !important;
+${indent}    border-color: var(--button-primary-borderColor-hover, rgba(240, 246, 252, 0.1)) !important;
+${indent}    color: var(--button-primary-fgColor-rest, #ffffff) !important;
+${indent}}
+${indent}${s('.ghcn-tldr-tool-btn')} {
+${indent}    background-color: var(--button-default-bgColor-rest, #21262d) !important;
+${indent}    border-color: var(--button-default-borderColor-rest, rgba(240, 246, 252, 0.1)) !important;
+${indent}    color: var(--button-default-fgColor-rest, #c9d1d9) !important;
+${indent}}
+${indent}${s('.ghcn-tldr-tool-btn:hover')} {
+${indent}    background-color: var(--button-default-bgColor-hover, #30363d) !important;
+${indent}    border-color: var(--button-default-borderColor-hover, #8b949e) !important;
+${indent}    color: var(--button-default-fgColor-rest, #ffffff) !important;
+${indent}}
+${indent}${s('.ghcn-tldr-tool-btn:active')} {
+${indent}    background-color: var(--button-default-bgColor-active, #282e33) !important;
+${indent}}
+${indent}${s('.ghcn-tldr-tool-btn.is-loading .ghcn-tldr-tool-icon')} {
+${indent}    color: #a371f7 !important;
+${indent}}
+${indent}${s('.ghcn-tldr-header-icon')},
+${indent}${s('.ghcn-tldr-header-text')} {
+${indent}    color: var(--button-primary-fgColor-rest, #ffffff) !important;
+${indent}}
+${indent}${s('.ghcn-tldr-card')} {
+${indent}    background-color: var(--bgColor-muted, #161b22) !important;
+${indent}    border-bottom-color: var(--borderColor-muted, #30363d) !important;
+${indent}}
+${indent}${s('.ghcn-tldr-header')} {
+${indent}    background-color: var(--bgColor-muted, #161b22) !important;
+${indent}}
+${indent}${s('.ghcn-tldr-card.is-completed .ghcn-tldr-header')} {
+${indent}    border-bottom-color: var(--borderColor-muted, #30363d) !important;
+${indent}}
+${indent}${s('.ghcn-tldr-body')} {
+${indent}    background-color: rgba(46, 160, 67, 0.08) !important;
+${indent}    color: var(--fgColor-default, #e6edf3) !important;
+${indent}}`;
+        };
 
         const style = document.createElement('style');
         style.id = 'ghcn-tldr-style';
@@ -1015,36 +1076,6 @@
                 animation: ghcn-tldr-spin 0.8s linear infinite !important;
                 color: var(--button-primary-fgColor-rest, #ffffff) !important;
             }
-            [data-color-mode="dark"] .ghcn-tldr-header-btn {
-                background-color: var(--button-primary-bgColor-rest, #238636) !important;
-                border-color: var(--button-primary-borderColor-rest, rgba(240, 246, 252, 0.1)) !important;
-                color: var(--button-primary-fgColor-rest, #ffffff) !important;
-            }
-            [data-color-mode="dark"] .ghcn-tldr-header-btn:hover {
-                background-color: var(--button-primary-bgColor-hover, #2ea043) !important;
-                border-color: var(--button-primary-borderColor-hover, rgba(240, 246, 252, 0.1)) !important;
-                color: var(--button-primary-fgColor-rest, #ffffff) !important;
-            }
-            [data-color-mode="dark"] .ghcn-tldr-tool-btn {
-                background-color: var(--button-default-bgColor-rest, #21262d) !important;
-                border-color: var(--button-default-borderColor-rest, rgba(240, 246, 252, 0.1)) !important;
-                color: var(--button-default-fgColor-rest, #c9d1d9) !important;
-            }
-            [data-color-mode="dark"] .ghcn-tldr-tool-btn:hover {
-                background-color: var(--button-default-bgColor-hover, #30363d) !important;
-                border-color: var(--button-default-borderColor-hover, #8b949e) !important;
-                color: var(--button-default-fgColor-rest, #ffffff) !important;
-            }
-            [data-color-mode="dark"] .ghcn-tldr-tool-btn:active {
-                background-color: var(--button-default-bgColor-active, #282e33) !important;
-            }
-            [data-color-mode="dark"] .ghcn-tldr-tool-btn.is-loading .ghcn-tldr-tool-icon {
-                color: #a371f7 !important;
-            }
-            [data-color-mode="dark"] .ghcn-tldr-header-icon,
-            [data-color-mode="dark"] .ghcn-tldr-header-text {
-                color: var(--button-primary-fgColor-rest, #ffffff) !important;
-            }
             .ghcn-tldr-body {
                 padding: 14px 18px !important;
                 background-color: #f6faf7 !important;
@@ -1056,19 +1087,10 @@
                 color: var(--fgColor-default, #1f2328);
                 box-sizing: border-box;
             }
-            [data-color-mode="dark"] .ghcn-tldr-card {
-                background-color: var(--bgColor-muted, #161b22) !important;
-                border-bottom-color: var(--borderColor-muted, #30363d) !important;
+${renderTldrDarkScopeCss(['[data-color-mode="dark"]', '[data-color-mode="light"][data-light-theme*="dark"]'])}
+            @media (prefers-color-scheme: dark) {${renderTldrDarkScopeCss(['[data-color-mode="auto"]:not([data-dark-theme*="light"])'], '                ')}
             }
-            [data-color-mode="dark"] .ghcn-tldr-header {
-                background-color: var(--bgColor-muted, #161b22) !important;
-            }
-            [data-color-mode="dark"] .ghcn-tldr-card.is-completed .ghcn-tldr-header {
-                border-bottom-color: var(--borderColor-muted, #30363d) !important;
-            }
-            [data-color-mode="dark"] .ghcn-tldr-body {
-                background-color: rgba(46, 160, 67, 0.08) !important;
-                color: var(--fgColor-default, #e6edf3) !important;
+            @media (prefers-color-scheme: light) {${renderTldrDarkScopeCss(['[data-color-mode="auto"][data-light-theme*="dark"]'], '                ')}
             }
             .ghcn-tldr-row {
                 font-size: 13px;

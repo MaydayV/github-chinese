@@ -57,14 +57,15 @@
 
 - 覆盖 `github.com`、`gist.github.com`、`skills.github.com`、`education.github.com`、`www.githubstatus.com`
 - 使用内置词库与规则在本地执行界面翻译，无需依赖在线翻译服务
-- 支持仓库 README 和侧栏 About 描述的英文内容翻译（可选）：默认选用哔哩哔哩翻译（Bilibili Index-Translate，免费免 Key，提供 [Win/macOS 一键托盘代理](https://github.com/MaydayV/github-chinese/releases/tag/bridge-v1.0.0) 或官方脚本 `call_api.py --serve`），并内置 DeepSeek、DeepL、Google Cloud Translation、Azure Translator、Qwen-MT 与 OpenAI 兼容接口
-- 支持 Issue / Pull Request / Release 正文翻译（可选）：复用同一套翻译接口配置，可手动翻译单条正文或评论，并在原文、译文、双语视图间切换
+- 支持仓库 README 和侧栏 About 描述的英文内容翻译（可选）：默认选用哔哩哔哩翻译（Bilibili Index-Translate，免费免 Key，提供 [Win/macOS 一键托盘代理](https://github.com/MaydayV/github-chinese/releases/tag/bridge-v1.0.0) 或官方脚本 `call_api.py --serve`），并内置 DeepSeek、火山方舟、Kimi、智谱 GLM、MiniMax、Qwen、Qwen-MT、DeepL、Google Cloud Translation、Azure Translator 与 OpenAI 兼容接口
+- 支持 Issue / Pull Request / Discussions / Release 正文翻译（可选）：复用同一套翻译接口配置，可手动翻译单条正文或评论，并在原文、译文、双语视图间切换
+- 支持仓库首页 AI 速读胶囊 (TL;DR) 与开源协作 AI 润色助手（可选）：在仓库主页一键提炼项目核心定位与选型要点，在 Issue / PR / 评论框内将中文描述润色为地道英文；所有注入界面、设置页及弹窗全面适配深色/浅色与跟随系统主题
 - 弹窗提供总开关；切换后若当前标签页为 GitHub 页面，将自动刷新并立即生效
-- 支持翻译记录、缓存复用与分段渐进翻译（可在设置中按需开启）；记录会标注来源为 README、Issue、Pull Request 或 Release
+- 支持翻译记录、缓存复用与分段渐进翻译（可在设置中按需开启）；记录会标注来源为 README、仓库简介、议题、拉取请求、讨论、发行版、协作润色或速读胶囊
 - DeepL 与 Google Cloud Translation 使用官方 JSON 请求格式；Azure 单服务 Global 资源可不填写 Region，多服务或区域资源仍需填写
 - 提供 Chrome、Edge、Firefox 三套浏览器扩展目录，便于按浏览器加载
 - 优先显示仓库中已有的中文 README（默认开启）：通过当前仓库的语言链接或文件列表识别，可切回原文；未找到或读取失败时沿用原有 API 翻译设置，不会将 README 发往新的第三方服务
-- “词库与维护”支持按页面范围添加、搜索、编辑、删除及导入导出精确匹配词条；沿用代码、输入框和顶部搜索保护
+- “词库与维护”支持按页面范围分页管理、搜索、编辑、删除及导入导出精确匹配词条（导出词条不包含私有排除路径）；沿用代码、输入框和顶部搜索保护
 - 支持排除当前页面或配置路径范围，停用匹配页面的界面和 AI 翻译；保存后刷新页面生效
 - 可选本地界面漏译记录（默认关闭），支持导出与清空；只采集可识别界面控件，过滤邮箱、URL、敏感设置路径及正文编辑区，不上传记录；导出后会提示前往本仓库提交 Issue 附上清单以完善内置词库
 - 配置备份与恢复包含设置、自定义词条和排除路径，默认排除 API Key；缓存与历史记录不进入配置备份
@@ -74,7 +75,7 @@
 - 默认仅进行本地界面翻译
 - 仅本地保存插件配置（如开关状态、API 配置、缓存与记录）
 - 不收集、不出售用户个人数据
-- 当你主动开启 README、About、Issue、Pull Request 或 Release 正文翻译时，仅会将待翻译内容发送到你所配置的翻译接口
+- 当你主动开启 README、About、Issue、Pull Request、Discussions、Release 正文翻译、AI 速读胶囊或协作润色时，仅会将待处理内容发送到你所配置的翻译或 AI 接口
 
 ## 💻 安装指南
 
@@ -156,6 +157,15 @@ node script/locale-maintenance.js coverage /path/to/github-chinese-ui-misses.jso
 `check` 校验三端一致性、词条和规则格式，并报告同块静态词条、同页面正则的冲突；`--strict` 将冲突提示视为失败。`harvest` 去重并过滤导出样本，`coverage` 检查这些历史漏译样本在当前内置词库中的覆盖情况，不代表整个 GitHub 的覆盖率，也不计入个人自定义词条。恢复备份不会自动授予翻译接口的域名访问权限；首次使用请到“翻译接口”确认设置。
 
 ## 🔄 更新日志
+
+### v3.1.6 (2026-12-05)
+
+1. 修复 DeepSeek 及系统深色/跟随系统主题下 AI 速读胶囊白屏、React 重挂载导致按钮卡死及讨论区/协作润色深色样式适配问题。
+1. 同步上游 `maboloshi/github-chinese` 最新 7 项词库与路由修复（含企业账单、导航栏与仓库设置等页面，覆盖 289 个页面规则）。
+1. 全面加固翻译引擎与安全边界：支持页面切换即时取消在途翻译、HTTP 429 退避重试、推理模型思考标签与多模态字段过滤、火山方舟与 Kimi 国内站兼容、代理请求体积/凭据/来源校验、本地缓存 O(N) 体积裁剪与 HTML/SVG 净化加固。
+1. 修复 Primer 左侧抽屉/头像等非搜索弹层（`header.AppHeader` 及 `[role="dialog"]`）未翻译及首屏/软导航防抖重扫导致翻译变慢的问题。
+1. 优化设置页、词库维护与弹窗体验：合并“恢复默认值 → 测试连通性 → 保存设置”底部操作栏并明确先测试后保存状态提示；支持深色模式与无障碍键盘导航、跨服务商切换自动清空旧 API Key、未保存草稿防覆盖、导出词条不泄露排除路径、大词库分页搜索与全局事件监听去重防泄漏。
+1. Chrome、Edge、Firefox 三端同步更新
 
 ### v3.1.5 (2026-11-24)
 
