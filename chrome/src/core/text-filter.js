@@ -9,6 +9,8 @@
         if (isMostlyCjkText(text)) return true;
         if (/^[0-9\s.,:;()\[\]{}+\-/*#@_`~!$%^&|<>="'\\]+$/.test(text)) return true;
         if (!/[A-Za-z]/.test(text)) return true;
+        // 孤立单字母碎片（如标签被代码节点切碎后的 "o" / ": o"）脱离上下文无从翻译
+        if (/^[\s.,:;()\[\]{}+\-/*·•—–|"'<>]*[A-Za-z][\s.,:;()\[\]{}+\-/*·•—–|"'<>]*$/.test(text)) return true;
         if (/[\u3400-\u9FFF]/.test(text) && !/[A-Za-z]{2,}/.test(text)) return true;
         return false;
     }
@@ -47,6 +49,17 @@
         // 版本号、文件名和纯标识符通常不需要翻译；它们保持原文时不应把整篇 README 判为部分完成。
         if (/^[a-z]+\s+(?:version\s+)?v?\d+(?:\.\d+)+(?:[+._-][A-Za-z0-9]+)?[.!]?$/i.test(input)) {
             return true;
+        }
+        // Key=Value 技术属性头片段（如 "Cookie SameSite=Strict, HttpOnly"）无需翻译
+        if (/\b[A-Za-z][A-Za-z0-9_-]*=[A-Za-z0-9._:/+-]+\b/.test(input)) {
+            const techTokens = input.split(/\s+/).filter(Boolean);
+            if (techTokens.length <= 6 && techTokens.every((token) => {
+                const cleaned = token.replace(/^[(["']+|[,;.)\]"']+$/g, '');
+                return /^[A-Za-z][A-Za-z0-9_-]*=[A-Za-z0-9._:/+-]+$/.test(cleaned)
+                    || /^[A-Z][A-Za-z0-9._:/+-]*$/.test(cleaned);
+            })) {
+                return true;
+            }
         }
         return false;
     }
@@ -93,7 +106,7 @@
         const isHeading = Boolean(element?.closest('h1, h2, h3, h4, h5, h6'));
         const isTableLink = isLink && Boolean(element?.closest('table'));
         const isTableDataCell = Boolean(element?.closest('td'));
-        const titleCaseWords = words.filter((word) => /^[A-Z][A-Za-z0-9]*$/.test(word));
+        const titleCaseWords = words.filter((word) => /^\p{Lu}[\p{L}0-9]*$/u.test(word));
 
         // 普通句子不能因为首字母大写就被误判为产品名；这些词出现时仍需正常翻译。
         const sentenceWords = new Set([
@@ -134,8 +147,14 @@
             return true;
         }
 
+        if (/^\([A-Z0-9][A-Z0-9._+-]{1,16}\)(?:\s*[·•])?$/.test(input) && !/^\(FAQ\)/i.test(input)) {
+            return true;
+        }
+
         if (words.length === 1) {
             if (/^(?:https?:\/\/|www\.|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/i.test(input)) return true;
+            if (/^@[A-Za-z0-9][A-Za-z0-9._-]{0,38}$/.test(input)) return true;
+            if (/^[A-Za-z0-9.-]+\.[A-Za-z]{2,}\/[A-Za-z0-9_./@~-]+$/i.test(input)) return true;
             if (/^(?:[A-Za-z0-9_.-]+\/[A-Za-z0-9_./-]+|[A-Za-z0-9_-]+\.(?:md|markdown|rst|txt|json|ya?ml|toml|xml|html?|css|scss|js|mjs|cjs|ts|tsx|jsx|py|go|rs|java|kt|kts|c|cc|cpp|h|hpp|cs|rb|php|sh|bash|zsh|ps1|bat|cmd|exe|apk|aar|jar|zip|tar|gz|tgz|dmg|pkg|deb|rpm|appimage|iso|bin|so|dll|dylib|png|jpe?g|gif|svg|webp|ico|pdf|lock|env|ini|cfg|conf|gradle))$/i.test(input)) {
                 return true;
             }
@@ -165,6 +184,7 @@
             return false;
         }
 
+        if (isTableLink && Boolean(element?.closest('sub')) && words.length <= 4) return true;
         if (isTableLink && titleCaseWords.length === words.length && words.length <= 2) return true;
         if (isTableDataCell && titleCaseWords.length === words.length && words.length <= 2) return true;
 

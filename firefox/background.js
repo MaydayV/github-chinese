@@ -292,18 +292,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const map = new Map();
         const mergeRow = (row, isExisting) => {
           if (!row || !/^[a-z0-9/_-]{1,100}$/i.test(row.page || '') || typeof row.text !== 'string') return;
-          if (!GhcnMaintenance.collectable(row.text, isExisting ? '' : senderPathname)) return;
+          const kind = (row.kind === 'label' || row.kind === 'title' || row.kind === 'route') ? row.kind : '';
+          if (!GhcnMaintenance.collectable(row.text, isExisting ? '' : senderPathname, {
+            singleWord: kind === 'label' || kind === 'title',
+            route: kind === 'route',
+          })) return;
           const text = GhcnMaintenance.normalize(row.text);
           if (!text) return;
           const key = row.page + '\n' + text;
           if (map.size >= 2000 && !map.has(key)) return;
           const old = map.get(key);
+          const mergedKind = kind || old?.kind || '';
           const countDelta = isExisting
             ? Math.min(1000000, Math.max(1, Math.floor(Number(row.count) || 1)))
             : Math.min(1000, Math.max(1, Math.floor(Number(row.count) || 1)));
           map.set(key, {
             page: row.page,
             text,
+            ...(mergedKind ? { kind: mergedKind } : {}),
             count: Math.min(1000000, (old?.count || 0) + countDelta),
           });
         };
@@ -407,6 +413,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         statusText: response.statusText,
         body: text,
         retryAfter: response.headers?.get?.('retry-after') || '',
+        bridgeVersion: response.headers?.get?.('x-bridge-version') || '',
+        bridgeDate: response.headers?.get?.('x-bridge-date') || '',
         userMessage: getProxyHtmlErrorMessage({
           url: parsed.href,
           status: response.status,

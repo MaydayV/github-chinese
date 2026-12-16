@@ -1,10 +1,11 @@
 #import <Cocoa/Cocoa.h>
+#include <stdint.h>
 #include <stdlib.h>
 
 extern void goOnCopyURL(void);
 extern void goOnQuit(void);
 
-@interface GhcnTrayTarget : NSObject
+@interface GhcnTrayTarget : NSObject <NSApplicationDelegate>
 - (void)onCopyURL:(id)sender;
 - (void)onQuit:(id)sender;
 @end
@@ -13,6 +14,34 @@ static NSStatusItem *gStatusItem = nil;
 static NSMenuItem *gCopyItem = nil;
 static GhcnTrayTarget *gTarget = nil;
 static NSString *gDefaultCopyTitle = nil;
+static NSString *gReopenMessage = nil;
+static BOOL gAppRunning = NO;
+static BOOL gTerminateRequested = NO;
+static uint64_t gCopySeq = 0;
+
+static void ghcnActivateApp(void) {
+    if (@available(macOS 14.0, *)) {
+        [NSApp activate];
+    } else {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        [NSApp activateIgnoringOtherApps:YES];
+#pragma clang diagnostic pop
+    }
+}
+
+static void ghcnRunModalAlert(NSString *title, NSString *message, NSAlertStyle style) {
+    [NSApplication sharedApplication];
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+    ghcnActivateApp();
+
+    NSAlert *alert = [[NSAlert alloc] init];
+    alert.alertStyle = style;
+    alert.messageText = title ?: @"Index-Translate 本地代理";
+    alert.informativeText = message ?: @"";
+    [alert addButtonWithTitle:@"好"];
+    [alert runModal];
+}
 
 @implementation GhcnTrayTarget
 - (void)onCopyURL:(id)sender {
@@ -24,21 +53,49 @@ static NSString *gDefaultCopyTitle = nil;
     (void)sender;
     goOnQuit();
 }
+
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)flag {
+    (void)sender;
+    (void)flag;
+    if (gReopenMessage) {
+        ghcnRunModalAlert(@"Index-Translate 本地代理已在运行", gReopenMessage, NSAlertStyleInformational);
+    }
+    return NO;
+}
 @end
 
 void ghcnShowAlert(const char *title, const char *message) {
-    @autoreleasepool {
-        [NSApplication sharedApplication];
-        [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
-        [NSApp activateIgnoringOtherApps:YES];
-
-        NSAlert *alert = [[NSAlert alloc] init];
-        alert.alertStyle = NSAlertStyleInformational;
-        alert.messageText = title ? [NSString stringWithUTF8String:title] : @"Index-Translate 本地代理";
-        alert.informativeText = message ? [NSString stringWithUTF8String:message] : @"";
-        [alert addButtonWithTitle:@"好"];
-        [alert runModal];
+    NSString *titleStr = title ? [NSString stringWithUTF8String:title] : @"Index-Translate 本地代理";
+    NSString *msgStr = message ? [NSString stringWithUTF8String:message] : @"";
+    void (^showBlock)(void) = ^{
+        @autoreleasepool {
+            ghcnRunModalAlert(titleStr, msgStr, NSAlertStyleInformational);
+        }
+    };
+    if ([NSThread isMainThread]) {
+        showBlock();
+    } else {
+        dispatch_sync(dispatch_get_main_queue(), showBlock);
     }
+}
+
+void ghcnShowErrorAndTerminate(const char *title, const char *message) {
+    NSString *titleStr = title ? [NSString stringWithUTF8String:title] : @"本地代理异常停止";
+    NSString *msgStr = message ? [NSString stringWithUTF8String:message] : @"";
+    dispatch_async(dispatch_get_main_queue(), ^{
+        @autoreleasepool {
+            gTerminateRequested = YES;
+            if (gStatusItem) {
+                [[NSStatusBar systemStatusBar] removeStatusItem:gStatusItem];
+                gStatusItem = nil;
+            }
+            gCopyItem = nil;
+            ghcnRunModalAlert(titleStr, msgStr, NSAlertStyleCritical);
+            if (gAppRunning && NSApp != nil) {
+                [NSApp terminate:nil];
+            }
+        }
+    });
 }
 
 void ghcnCopyText(const char *text) {
@@ -49,10 +106,11 @@ void ghcnCopyText(const char *text) {
         [pb setString:str forType:NSPasteboardTypeString];
 
         dispatch_async(dispatch_get_main_queue(), ^{
+            uint64_t seq = ++gCopySeq;
             if (gCopyItem) {
                 [gCopyItem setTitle:@"已复制接口地址 ✓"];
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                    if (gCopyItem && gDefaultCopyTitle) {
+                    if (gCopyItem && gDefaultCopyTitle && gCopySeq == seq) {
                         [gCopyItem setTitle:gDefaultCopyTitle];
                     }
                 });
@@ -73,7 +131,10 @@ void ghcnHideTray(void) {
 
 void ghcnTerminateApp(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        [NSApp terminate:nil];
+        gTerminateRequested = YES;
+        if (gAppRunning && NSApp != nil) {
+            [NSApp terminate:nil];
+        }
     });
 }
 
@@ -83,14 +144,21 @@ void ghcnRunTray(
     const char *statusTitle,
     const char *copyTitle,
     const char *quitTitle,
-    const char *tooltip
+    const char *tooltip,
+    const char *reopenMessage
 ) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
 
+        if (gTerminateRequested) {
+            return;
+        }
+
         gTarget = [[GhcnTrayTarget alloc] init];
+        [NSApp setDelegate:gTarget];
         gDefaultCopyTitle = copyTitle ? [NSString stringWithUTF8String:copyTitle] : @"复制接口地址";
+        gReopenMessage = reopenMessage ? [NSString stringWithUTF8String:reopenMessage] : nil;
 
         gStatusItem = [[NSStatusBar systemStatusBar] statusItemWithLength:NSSquareStatusItemLength];
         if (gStatusItem.button) {
@@ -140,6 +208,16 @@ void ghcnRunTray(
         gStatusItem.menu = menu;
 
         [NSApp finishLaunching];
+        if (gTerminateRequested) {
+            if (gStatusItem) {
+                [[NSStatusBar systemStatusBar] removeStatusItem:gStatusItem];
+                gStatusItem = nil;
+            }
+            gCopyItem = nil;
+            return;
+        }
+        gAppRunning = YES;
         [NSApp run];
+        gAppRunning = NO;
     }
 }

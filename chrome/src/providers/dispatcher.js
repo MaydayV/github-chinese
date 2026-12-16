@@ -180,7 +180,7 @@
                         } else if (!degraded
                             && (!retryRan || !retryDegraded)
                             && translated === text
-                            && isPlausiblePreservedText(text)) {
+                            && (isPlausiblePreservedText(text) || preferSingleItem)) {
                             addBoundedPreservedCache(cacheKey);
                             translatedMap.set(text, text);
                             preservedItems.push({

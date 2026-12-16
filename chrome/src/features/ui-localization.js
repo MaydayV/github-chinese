@@ -271,6 +271,16 @@
                     if (isCustomGlobalNavEntry(normalized)) rememberCustomGlobalNavWrite(node, 'data', next);
                     node.data = next;
                 }
+            } else if (normalized && typeof recordUiMiss === 'function') {
+                const parent = node.parentElement;
+                if (parent?.closest?.('#__primerPortalRoot__')
+                    && !parent.closest?.(`${unsafeTextSelector}, ${quickSearchSurfaceSelector}, [role="listbox"], [role="option"], [data-hovercard-type], .user-mention`)) {
+                    if (parent.closest?.('button, [role="button"], [role="menuitem"], [role="tab"], label, a')) {
+                        recordUiMiss(normalized, { kind: 'label' });
+                    } else if (parent.closest?.('h1, h2, h3, h4, p, span')) {
+                        recordUiMiss(normalized);
+                    }
+                }
             }
         }
 
@@ -699,7 +709,112 @@
         }
         if (translatedText) {
             document.title = translatedText;
+        } else if (text && typeof recordUiMiss === 'function') {
+            const cleanTitle = text.replace(/\s*·\s*GitHub\s*$/, '').trim();
+            const repoNwo = document.head?.querySelector?.('meta[name="octolytics-dimension-repository_nwo"]')?.content?.trim() || '';
+            if (cleanTitle && !cleanTitle.includes('/') && (!repoNwo || !cleanTitle.includes(repoNwo))) {
+                recordUiMiss(cleanTitle, { kind: 'title' });
+            }
         }
+    }
+
+    const TIME_MONTH_MAP = {
+        jan: 1, january: 1,
+        feb: 2, february: 2,
+        mar: 3, march: 3,
+        apr: 4, april: 4,
+        may: 5,
+        jun: 6, june: 6,
+        jul: 7, july: 7,
+        aug: 8, august: 8,
+        sep: 9, sept: 9, september: 9,
+        oct: 10, october: 10,
+        nov: 11, november: 11,
+        dec: 12, december: 12,
+    };
+    const TIME_MONTH_PATTERN = '(january|jan|february|feb|march|mar|april|apr|may|june|jun|july|jul|august|aug|september|sept|sep|october|oct|november|nov|december|dec)\\.?';
+    const TIME_RELATIVE_UNITS = {
+        second: '秒',
+        minute: '分钟',
+        hour: '小时',
+        day: '天',
+        week: '周',
+        month: '个月',
+        year: '年',
+    };
+    const TIME_EXACT_PHRASES = {
+        'just now': '刚刚',
+        now: '刚刚',
+        yesterday: '昨天',
+        tomorrow: '明天',
+        'last week': '上周',
+        'last month': '上个月',
+        'last year': '去年',
+        'next week': '下周',
+        'next month': '下个月',
+        'next year': '明年',
+    };
+
+    /**
+     * 把英文时间文本换成中文语序（严格整段匹配，避免误改用户名、版本号与提交哈希）。
+     * @param {string} text - 时间元素原始文本。
+     * @returns {string} 转换后的时间文本。
+     */
+    function transTimeText(text) {
+        const stripped = text.replace(/\bon\s+/gi, (match, offset) => offset === 0 ? ' ' : '');
+        const trimmed = stripped.trim();
+        if (!trimmed) return stripped;
+
+        // `Jan 5, 2026` / `January 5, 2026` / `Jan 5 2026`
+        let match = trimmed.match(new RegExp(`^${TIME_MONTH_PATTERN}\\s+(\\d{1,2}),?\\s+(\\d{4})$`, 'i'));
+        if (match) {
+            const month = TIME_MONTH_MAP[match[1].replace(/\.$/, '').toLowerCase()];
+            const day = Number(match[2]);
+            if (month && day >= 1 && day <= 31) return `${match[3]}年${month}月${day}日`;
+        }
+
+        // `5 Jan 2026` / `5 Jan, 2026`
+        match = trimmed.match(new RegExp(`^(\\d{1,2})\\s+${TIME_MONTH_PATTERN},?\\s+(\\d{4})$`, 'i'));
+        if (match) {
+            const day = Number(match[1]);
+            const month = TIME_MONTH_MAP[match[2].replace(/\.$/, '').toLowerCase()];
+            if (month && day >= 1 && day <= 31) return `${match[3]}年${month}月${day}日`;
+        }
+
+        // `Jul 15`（当年日期，无年份）
+        match = trimmed.match(new RegExp(`^${TIME_MONTH_PATTERN}\\s+(\\d{1,2})$`, 'i'));
+        if (match) {
+            const month = TIME_MONTH_MAP[match[1].replace(/\.$/, '').toLowerCase()];
+            const day = Number(match[2]);
+            if (month && day >= 1 && day <= 31) return `${month}月${day}日`;
+        }
+
+        // `15 Jul`（当年日期，无年份）
+        match = trimmed.match(new RegExp(`^(\\d{1,2})\\s+${TIME_MONTH_PATTERN}$`, 'i'));
+        if (match) {
+            const day = Number(match[1]);
+            const month = TIME_MONTH_MAP[match[2].replace(/\.$/, '').toLowerCase()];
+            if (month && day >= 1 && day <= 31) return `${month}月${day}日`;
+        }
+
+        // `2 days ago` / `3 hours ago`
+        match = trimmed.match(/^(\d+)\s+(second|minute|hour|day|week|month|year)s?\s+ago$/i);
+        if (match) {
+            const unit = TIME_RELATIVE_UNITS[match[2].toLowerCase()];
+            if (unit) return `${Number(match[1])}${unit}前`;
+        }
+
+        // `in 5 minutes`
+        match = trimmed.match(/^in\s+(\d+)\s+(second|minute|hour|day|week|month|year)s?$/i);
+        if (match) {
+            const unit = TIME_RELATIVE_UNITS[match[2].toLowerCase()];
+            if (unit) return `${Number(match[1])}${unit}后`;
+        }
+
+        const exactPhrase = TIME_EXACT_PHRASES[trimmed.toLowerCase()];
+        if (exactPhrase) return exactPhrase;
+
+        return stripped;
     }
 
     /**
@@ -716,7 +831,7 @@
         const text = target.textContent;
         if (!text) return;
 
-        const translatedText = text.replace(/\bon\s+/gi, (match, offset) => offset === 0 ? ' ' : '');
+        const translatedText = transTimeText(text);
         if (translatedText !== text) {
             target.textContent = translatedText;
         }
@@ -740,8 +855,16 @@
             el[field] = translatedText; // 替换翻译后的内容
         } else {
             const element = el.nodeType === Node.TEXT_NODE ? el.parentElement : el;
-            if (element?.closest?.('button, [role="button"], [role="menuitem"], [role="tab"], label')
-                && !element.closest('article, .markdown-body, .comment-body, input, textarea, [contenteditable], [data-hovercard-type], .AppHeader-context, [role="listbox"], [role="option"]')) recordUiMiss(text);
+            const missLabelSelector = 'button, [role="button"], [role="menuitem"], [role="tab"], label, nav a, .ActionListItem-label, [class*="UnderlineItem"]';
+            const missStructuralSelector = 'h1, h2, h3, h4, .Subhead-heading, .Blankslate-Heading, .Blankslate-Description, [class*="Blankslate-Description"], th, p.note, p[class*="description"]';
+            const missExcludeSelector = 'article, .markdown-body, .comment-body, input, textarea, [contenteditable], code, pre, [data-hovercard-type], .user-mention, .AppHeader-context, [role="listbox"], [role="option"], [class*="actorLogin__"], [class*="editorLogin__"], [data-testid="avatar-name"], [data-testid="avatar-link"]';
+            if (element && typeof recordUiMiss === 'function' && !element.closest?.(missExcludeSelector)) {
+                if (element.closest?.(missLabelSelector)) {
+                    recordUiMiss(text, { kind: 'label' });
+                } else if (element.closest?.(missStructuralSelector)) {
+                    recordUiMiss(text);
+                }
+            }
         }
     }
 

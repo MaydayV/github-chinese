@@ -337,15 +337,19 @@
             <p class="hint">官方免费接口与本地桥接均无需密钥，留空时不发送 <code>Authorization</code> 请求头；仅当接入鉴权中转时填写。</p>
           </div>
           <div class="provider-guide">
-            <p class="provider-guide-title">本地托盘代理（推荐，免装 Python · 无窗口后台运行）</p>
+            <div class="provider-guide-head">
+              <p class="provider-guide-title">本地托盘代理（推荐，免装 Python · 无窗口后台运行）</p>
+              <span class="provider-version-badge">最新版本：v1.1.0 · 更新日期：2026-12-16</span>
+            </div>
+            <p class="provider-upgrade-notice"><strong>升级提示：</strong>2026-12-16 已发布 <code>v1.1.0</code>（修复跨站滥用、Keep-Alive 复用、Windows 托盘内存安全与异常退出问题）。旧版（<code>v1.0.0</code> / 2026-11-24）用户请先退出旧托盘进程，再重新下载覆盖升级。</p>
             <p class="hint">浏览器扩展直连 B 站公网域名会触发 WAF 412 拦截，需先在本机运行本地桥接代理。可直接点击或右键「链接另存为」下载对应系统程序（无任何界面，启动后常驻状态栏/托盘，右键或点击图标可复制地址与退出）：</p>
             <ol class="provider-guide-steps">
               <li>
                 <span>下载并双击启动对应系统本地托盘代理：</span>
                 <div class="provider-downloads">
-                  <a class="provider-download-btn" href="https://github.com/MaydayV/github-chinese/releases/download/bridge-v1.0.0/index-translate-bridge-windows-amd64.exe" download="index-translate-bridge-windows-amd64.exe" target="_blank" rel="noopener noreferrer">下载 Windows 版（.exe）</a>
-                  <a class="provider-download-btn" href="https://github.com/MaydayV/github-chinese/releases/download/bridge-v1.0.0/index-translate-bridge-macos-universal.zip" download="index-translate-bridge-macos-universal.zip" target="_blank" rel="noopener noreferrer">下载 macOS 通用版（.zip）</a>
-                  <a class="provider-download-link" href="https://github.com/MaydayV/github-chinese/releases/tag/bridge-v1.0.0" target="_blank" rel="noopener noreferrer">Release 页面与 SHA256 校验</a>
+                  <a class="provider-download-btn" href="https://github.com/MaydayV/github-chinese/releases/download/bridge-v1.1.0/index-translate-bridge-windows-amd64.exe" download="index-translate-bridge-windows-amd64.exe" target="_blank" rel="noopener noreferrer">下载 Windows 版（.exe）</a>
+                  <a class="provider-download-btn" href="https://github.com/MaydayV/github-chinese/releases/download/bridge-v1.1.0/index-translate-bridge-macos-universal.zip" download="index-translate-bridge-macos-universal.zip" target="_blank" rel="noopener noreferrer">下载 macOS 通用版（.zip）</a>
+                  <a class="provider-download-link" href="https://github.com/MaydayV/github-chinese/releases/tag/bridge-v1.1.0" target="_blank" rel="noopener noreferrer">Release 页面与 SHA256 校验（v1.1.0）</a>
                 </div>
                 <span class="provider-guide-sub"><strong>Windows：</strong>双击 <code>.exe</code> 即折叠至右下角系统托盘（首次若弹出 SmartScreen 提示，点「更多信息 → 仍要运行」）。<strong>macOS：</strong>解压后双击 <code>IndexTranslateBridge.app</code> 即常驻顶部菜单栏（首次若提示未验证开发者，右键应用点「打开」或在「系统设置 → 隐私与安全性」点「仍要打开」）。</span>
               </li>

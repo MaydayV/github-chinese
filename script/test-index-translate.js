@@ -248,7 +248,15 @@ async function testBrowser(browser) {
         ok: true,
         status: 200,
         statusText: 'OK',
-        headers: { get: () => 'application/json' },
+        headers: {
+          get: (name) => {
+            const key = String(name || '').toLowerCase();
+            if (key === 'content-type') return 'application/json';
+            if (key === 'x-bridge-version') return '1.1.0';
+            if (key === 'x-bridge-date') return '2026-12-16';
+            return '';
+          },
+        },
         text: async () => '{"ok":true}',
       };
     },
@@ -314,7 +322,14 @@ async function testBrowser(browser) {
     },
   }, ghSender);
   assert.equal(localRes.ok, true, `${browser}: index_translate 应允许已配置的本机 127.0.0.1 地址`);
+  assert.equal(localRes.bridgeVersion, '1.1.0', `${browser}: background.js 应透传 x-bridge-version`);
+  assert.equal(localRes.bridgeDate, '2026-12-16', `${browser}: background.js 应透传 x-bridge-date`);
   assert.equal(Object.hasOwn(secRequests.at(-1).headers, 'Authorization'), false);
+
+  const optHtml = read(`${browser}/options/options.html`);
+  assert.match(optHtml, /最新版本：v1\.1\.0 · 更新日期：2026-12-16/, `${browser}: 设置页应展示本地代理最新版本与更新日期`);
+  assert.match(optHtml, /bridge-v1\.1\.0\/index-translate-bridge-windows-amd64\.exe/, `${browser}: Windows 下载链接应指向 bridge-v1.1.0`);
+  assert.match(optHtml, /bridge-v1\.1\.0\/index-translate-bridge-macos-universal\.zip/, `${browser}: macOS 下载链接应指向 bridge-v1.1.0`);
 
   secFetchThrows = 'Failed to fetch';
   const localErrRes = await sendBg({

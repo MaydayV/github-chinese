@@ -515,16 +515,17 @@ test('selected optimizations: discussions support, tldr threshold, traverseNode 
     // 3. traverseNode case 'BUTTON' 穿透修复
     assert.match(js, /case 'BUTTON':[\s\S]*?transElement\(node\.dataset,\s*'disableWith'\);[\s\S]*?break;\s*case 'A':/, `${browser} content.js case BUTTON 应有 break 防止重复检查`);
 
-    // 4. README 软导航防重入
+    // 4. README 软导航防重入与水合重绑
     assert.match(js, /expectedHref\s*=\s*window\.location\.href;/, `${browser} content.js 应记录 expectedHref 防范软导航`);
-    assert.match(js, /!readmeEl\.isConnected\s*\|\|\s*window\.location\.href\s*!==\s*expectedHref/, `${browser} content.js 应在批次写回前校验 DOM 连接与 URL`);
+    assert.match(js, /isRunSessionValid\s*=\s*\(\)\s*=>[\s\S]*?window\.location\.href\s*===\s*expectedHref/, `${browser} content.js 应在批次写回前校验会话与 URL`);
+    assert.match(js, /const targetEl = resolveLiveReadmeElement\(\);\s*if\s*\(!targetEl\)\s*\{[\s\S]*?return \{ applied: 0, tokens: groupTokens \};/, `${browser} content.js 应在批次写回前校验并重绑存活 README 节点`);
 
     // 5. 设置变更防抖防闪烁
     assert.match(js, /applyBatchedFeatureToggles/, `${browser} content.js 应包含 applyBatchedFeatureToggles 批处理防抖`);
     assert.match(js, /pendingChangedKeys/, `${browser} content.js 应收集待处理的设置变更`);
     assert.match(js, /getRepoCachedTranslation\(repoCacheKey\)/, `${browser} README 应允许读取部分翻译缓存`);
     assert.match(js, /partialCacheApplied/, `${browser} README 命中部分缓存后应保留已翻译节点`);
-    assert.match(js, /if \(!partialCacheApplied && readmeEl\.innerHTML !== state\.originalHtml\)/, `${browser} README 命中部分缓存后不应恢复原文覆盖译文`);
+    assert.match(js, /if \(!partialCacheApplied && initialEl\.innerHTML !== initialState\.originalHtml\)/, `${browser} README 命中部分缓存后不应恢复原文覆盖译文`);
     assert.match(js, /complete:\s*!stillMissed/, `${browser} README 应按剩余节点保存完整/部分缓存状态`);
     assert.match(js, /partial_cache_hit/, `${browser} README 应记录部分缓存命中`);
     assert.match(js, /if \(isLikelyTechnicalReadmeText\(task\.normalizedText, task\.node\)\) return false;/, `${browser} 剩余节点判断应先排除命令和技术内容`);

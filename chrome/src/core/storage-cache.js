@@ -48,6 +48,19 @@
         return `${String(repoInfo.owner).toLowerCase()}/${String(repoInfo.repo).toLowerCase()}|${sourceHash}|${signature}`;
     }
 
+    const README_HASH_STRIP_SELECTOR = [
+        'button',
+        'clipboard-copy',
+        '.zeroclipboard-container',
+        '[class*="CopyToClipboard"]',
+        '[role="tooltip"]',
+        'script',
+        'style',
+        'svg',
+        '[aria-hidden="true"]',
+        '.sr-only',
+    ].join(', ');
+
     function getStableReadmeTextHash(html) {
         const container = typeof parseInertHtmlBody === 'function'
             ? parseInertHtmlBody(html)
@@ -56,6 +69,9 @@
                 div.innerHTML = String(html || '');
                 return div;
             })();
+        if (typeof container.querySelectorAll === 'function') {
+            container.querySelectorAll(README_HASH_STRIP_SELECTOR).forEach((el) => el.remove?.());
+        }
         return createHash(normalizeText(container.textContent || ''));
     }
 

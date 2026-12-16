@@ -19,13 +19,22 @@ func displayHost(host string) string {
 }
 
 func runHeadless(srv *ProxyServer, apiURL string) {
-	fmt.Printf("Index-Translate 本地代理已启动：%s\n", apiURL)
+	fmt.Printf("Index-Translate 本地代理 v%s (%s) 已启动：%s\n", bridgeVersion, bridgeBuildDate, apiURL)
 	ch := make(chan os.Signal, 2)
 	signal.Notify(ch, os.Interrupt, syscall.SIGTERM)
-	<-ch
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	_ = srv.Shutdown(ctx)
+	defer signal.Stop(ch)
+
+	select {
+	case <-ch:
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
+	case err, ok := <-srv.Done():
+		if ok && err != nil {
+			fmt.Fprintf(os.Stderr, "本地代理异常退出: %v\n", err)
+			os.Exit(1)
+		}
+	}
 }
 
 func main() {
@@ -33,7 +42,13 @@ func main() {
 	port := flag.Int("port", defaultPort, "Listen port (default: 8080)")
 	apiBase := flag.String("api-base", defaultAPIBase, "Upstream Index-Translate API base URL")
 	headless := flag.Bool("headless", false, "Run without tray icon (CLI mode)")
+	showVersion := flag.Bool("version", false, "Print version and exit")
 	flag.Parse()
+
+	if *showVersion {
+		fmt.Printf("IndexTranslateBridge v%s (%s)\n", bridgeVersion, bridgeBuildDate)
+		return
+	}
 
 	trimmedHost := strings.TrimSpace(*host)
 	if trimmedHost == "" {

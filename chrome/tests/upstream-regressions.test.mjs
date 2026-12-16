@@ -930,3 +930,246 @@ test('latest upstream sync (#832/#835/#836/#839/#840/#854 & 9945608) routes, sel
     assert.equal(zh.public.static['There are no projects linked to this repository.'], '尚无关联到此仓库的项目。', browser);
   }
 });
+
+test('v3.1.7 timeline username guard, Chinese date/time order, 2026 UI terms, and nav self-healing', () => {
+  const usernameSkipSelectors = [
+    'span[class*="actorLogin__"]',
+    '[class*="editorLogin__"]',
+    '[data-testid="avatar-name"]',
+    '[data-testid="avatar-link"]',
+  ];
+
+  for (const [browser, localeFile] of locales) {
+    const i18n = loadLocale(localeFile);
+    const zh = i18n['zh-CN'];
+    const source = readFileSync(contentScripts.find(([name]) => name === browser)[1], 'utf8');
+
+    for (const sel of usernameSkipSelectors) {
+      assert.ok(i18n.conf.ignoreSelectorPage['*'].includes(sel), `${browser}: ignoreSelectorPage['*'] missing ${sel}`);
+      assert.ok(i18n.conf.ignoreMutationSelectorPage['*'].includes(sel), `${browser}: ignoreMutationSelectorPage['*'] missing ${sel}`);
+    }
+
+    assert.equal(zh['page-dashboard'].static['Edit favorite repositories'], '编辑置顶仓库', browser);
+    assert.equal(translate(zh['page-dashboard'].regexp, '3 of 10 repositories selected.'), '已选择 3 / 10 个仓库', browser);
+    assert.equal(translate(zh['page-dashboard'].regexp, '5 repositories found.'), '找到 5 个仓库。', browser);
+
+    assert.equal(zh['repository-public'].static['Only collaborators can create issues'], '仅协作者可以创建议题', browser);
+    assert.equal(zh['repository/pull_issue_public'].static['An owner of this repository has limited the ability to comment to users that are collaborators on this repository.'], '仓库所有者限制评论。', browser);
+    assert.equal(zh['repository/issues'].static['Issue creation is restricted in this repository'], '此仓库议题创建受限', browser);
+    assert.equal(zh['repository/pull'].static['Try the new pull requests Overview page!'], '试用新拉取请求概览页！', browser);
+    assert.equal(zh['repository/pull'].static['Archive pull request'], '存档拉取请求', browser);
+    assert.equal(zh['repository/pull'].static['Watch with Copilot'], '使用 Copilot 观察', browser);
+
+    assert.equal(zh.mcp.static['MCP Registry'], 'MCP 互联', browser);
+    assert.equal(zh.mcp.static['Personal MCP secrets'], '个人 MCP 机密', browser);
+    assert.equal(zh['repository/agents'].static['Personal automations'], '个人自动化', browser);
+    assert.equal(zh['repository/agents'].static['Reasoning effort'], '推理力度', browser);
+    assert.equal(zh['repository/releases'].static['Immutable releases'], '不可变发行版', browser);
+    assert.equal(zh['repository/security'].static['Code quality alerts'], '代码质量警报', browser);
+    assert.equal(zh['repository/settings/security_analysis'].static['Security configurations'], '安全配置', browser);
+    assert.equal(zh['orgs/settings/security_analysis'].static['Enforce configuration'], '强制应用配置', browser);
+    assert.equal(zh['settings/billing'].static['Extra usage budget'], '额外用量预算', browser);
+    assert.equal(zh['orgs/settings/billing'].static['Extra usage budget'], '额外用量预算', browser);
+    assert.equal(zh['settings/copilot'].static['Custom MCP servers'], '自定义 MCP 服务器', browser);
+    assert.equal(zh['orgs/settings/copilot'].static['Shared automations'], '共享自动化', browser);
+    assert.equal(zh['repository/settings/copilot/coding_agent'].static['Validate configuration'], '校验配置', browser);
+    assert.equal(zh.copilot.static['Compute resources'], '计算资源', browser);
+
+    assert.match(source, /LIVE_SURFACE_SELECTOR[\s\S]*nav\.UnderlineNav[\s\S]*\.AppHeader-localBar[\s\S]*\[data-testid="repository-navigation"\]/, `${browser}: 导航栏自愈选择器缺失`);
+
+    const timeStart = source.indexOf('const TIME_MONTH_MAP');
+    const timeEnd = source.indexOf('function transElement(el, field)');
+    assert.notEqual(timeStart, -1, `${browser}: 缺少 TIME_MONTH_MAP`);
+    assert.notEqual(timeEnd, -1, `${browser}: 缺少 transElement`);
+    const timeCtx = { FeatureSet: { enable_extension: true } };
+    createContext(timeCtx);
+    runInContext(source.slice(timeStart, timeEnd), timeCtx);
+
+    for (const [input, expected] of [
+      ['on Jan 5, 2026', '2026年1月5日'],
+      ['5 Jan 2026', '2026年1月5日'],
+      ['September 12, 2026', '2026年9月12日'],
+      ['on Jul 15', '7月15日'],
+      ['2 days ago', '2天前'],
+      ['3 hours ago', '3小时前'],
+      ['1 month ago', '1个月前'],
+      ['in 5 minutes', '5分钟后'],
+      ['yesterday', '昨天'],
+      ['just now', '刚刚'],
+    ]) {
+      assert.equal(timeCtx.transTimeText(input), expected, `${browser}: transTimeText(${input})`);
+    }
+
+    for (const untouched of ['v2.1.0', 'Octocat', 'Octocat 5, 2026', 'Maybe 5', 'abc123', '3m ago', 'Jan 2026', '2026-01-05']) {
+      assert.equal(timeCtx.transTimeText(untouched), untouched, `${browser}: 不应误改 ${untouched}`);
+    }
+
+    const node = { textContent: 'on Jan 5, 2026' };
+    timeCtx.transTimeElement({ childNodes: [node], lastChild: node });
+    assert.equal(node.textContent, '2026年1月5日', `${browser}: transTimeElement 应按中文语序更新子节点`);
+
+    const routeCode = [
+      extractRuntimeFunction(source, 'isFallbackRepositoryPath'),
+      extractRuntimeFunction(source, 'detectPageType'),
+    ].join('\n');
+    const detect = (pathname, repoNwo = '') => {
+      const ctx = {
+        URL,
+        URLSearchParams,
+        I18N: i18n,
+        CONFIG: {
+          LANG: 'zh-CN',
+          PAGE_MAP: {
+            'github.com': 'github',
+            'gist.github.com': 'gist',
+            'www.githubstatus.com': 'status',
+            'skills.github.com': 'skills',
+            'education.github.com': 'education',
+          },
+          SPECIAL_SITES: ['gist', 'status', 'skills', 'education'],
+        },
+        window: { location: { href: `https://github.com${pathname}`, hostname: 'github.com', pathname, search: '' } },
+        document: {
+          body: { classList: { contains: (c) => c === 'logged-in' } },
+          head: { querySelector: (sel) => (repoNwo && sel.includes('octolytics-dimension-repository_nwo') ? { content: repoNwo } : null) },
+        },
+      };
+      createContext(ctx);
+      runInContext(routeCode, ctx);
+      return ctx.detectPageType();
+    };
+
+    for (const [pathname, expectedRoute] of [
+      ['/organizations/acme/settings/licensing', 'orgs/settings/licensing'],
+      ['/organizations/acme/settings/org_roles', 'orgs/settings/org_roles'],
+      ['/organizations/acme/settings/org_role_assignments', 'orgs/settings/org_role_assignments'],
+      ['/organizations/acme/settings/pull-requests', 'orgs/settings/pull-requests'],
+      ['/organizations/acme/settings/issue-types', 'orgs/settings/issue-types'],
+      ['/organizations/acme/settings/security_products', 'orgs/settings/security_products'],
+      ['/organizations/acme/settings/code-quality', 'orgs/settings/code-quality'],
+      ['/organizations/acme/settings/deploy_keys', 'orgs/settings/deploy_keys'],
+      ['/organizations/acme/settings/compliance', 'orgs/settings/compliance'],
+      ['/organizations/acme/settings/rules/dashboard', 'orgs/settings/rules/dashboard'],
+      ['/organizations/acme/settings/personal-access-tokens', 'orgs/settings/personal-access-tokens'],
+      ['/organizations/acme/settings/personal-access-token-requests', 'orgs/settings/personal-access-token-requests'],
+    ]) {
+      assert.equal(detect(pathname), expectedRoute, `${browser}: ${pathname}`);
+    }
+
+    for (const [pathname, expectedRoute, repoNwo] of [
+      ['/orgs/acme/insights/copilot/impact', 'orgs/insights', ''],
+      ['/acme/repo/settings/pull-requests', 'repository/settings/pull-requests', 'acme/repo'],
+      ['/acme/repo/settings/rules/insights', 'repository/settings/rules/insights', 'acme/repo'],
+      ['/acme/repo/settings/rules/dashboard', 'repository/settings/rules/dashboard', 'acme/repo'],
+      ['/acme/repo/settings/custom-properties', 'repository/settings/custom-properties', 'acme/repo'],
+      ['/acme/repo/settings/copilot/internet_access', 'repository/settings/copilot/internet_access', 'acme/repo'],
+      ['/acme/repo/settings/copilot/mcp', 'repository/settings/copilot/mcp', 'acme/repo'],
+      ['/acme/repo/settings/suggestions', 'repository/settings/suggestions', 'acme/repo'],
+      ['/acme/repo/settings/code-quality', 'repository/settings/code-quality', 'acme/repo'],
+    ]) {
+      assert.equal(detect(pathname, repoNwo), expectedRoute, `${browser}: ${pathname}`);
+    }
+
+    assert.equal(zh['orgs-settings-menu'].static['Compliance'], '合规性', browser);
+    assert.equal(zh['orgs-settings-menu'].static['Switch'], '切换', browser);
+    assert.equal(zh['orgs-settings-menu'].static['context'], '上下文', browser);
+    assert.equal(zh['repository-settings-menu'].static['Code quality'], '代码质量', browser);
+    assert.equal(zh['orgs/settings/copilot'].static['Allow automations'], '允许自动化', browser);
+    assert.equal(zh['orgs/settings/copilot'].static['Default (Balanced)'], '默认（均衡）', browser);
+    assert.equal(zh['orgs/settings/copilot'].static['Standard GitHub runner'], '标准 GitHub 运行器', browser);
+    assert.equal(zh['orgs/settings/copilot'].static['Maximum review effort'], '最大审查力度', browser);
+    assert.equal(zh['orgs/settings/copilot'].static['Enable all'], '全部启用', browser);
+    assert.equal(zh['orgs/settings/copilot'].static['Copilot reviews your pull requests, flagging bugs and suggesting improvements as inline comments.'], 'Copilot 会审查您的拉取请求，并以行内评论形式标记缺陷和提出改进建议。', browser);
+    assert.equal(zh['orgs/settings/code-quality'].static['Enable Code Quality'], '启用代码质量', browser);
+    assert.equal(zh['orgs/settings/security_products'].static['New configuration'], '新建配置', browser);
+    assert.equal(zh['orgs/settings/licensing'].static['Current GitHub base plan'], '当前 GitHub 基础计划', browser);
+    assert.equal(zh['orgs/settings/compliance'].static['SOC 3 Report'], 'SOC 3 报告', browser);
+    assert.equal(zh['orgs/settings/personal-access-tokens'].title.static['Personal access tokens'], '个人访问令牌', browser);
+    assert.equal(zh['orgs/insights'].static['Copilot usage metrics are currently disabled'], 'Copilot 用量指标当前已禁用', browser);
+    assert.equal(zh['repository/settings/copilot/internet_access'].static['Enable firewall'], '启用防火墙', browser);
+    assert.equal(zh['repository/settings/copilot/mcp'].static['Supported agents'], '支持的智能体', browser);
+    assert.equal(zh['repository/settings/suggestions'].static['Automation level'], '自动化级别', browser);
+    assert.equal(zh['repository/settings/code-quality'].static['Enable code quality'], '启用代码质量', browser);
+    assert.equal(zh['repository/settings/security_analysis'].static['Modifications to some settings have been blocked by organization administrators.'], '部分设置的修改已被组织管理员锁定。', browser);
+    assert.equal(translate(zh['repository/settings/copilot/code_review'].regexp, 'Settings: MaydayV/github-chinese'), '设置：MaydayV/github-chinese', browser);
+
+    assert.equal(detect('/settings/copilot/agent-secrets'), 'settings/copilot', browser);
+    assert.equal(zh['settings-menu'].static['Cloud'], '云端', browser);
+    assert.equal(zh['settings-menu'].static['Agent secrets'], '智能体机密', browser);
+    assert.equal(zh['settings/copilot'].title.static['Agent secrets'], '智能体机密', browser);
+    assert.equal(zh['settings/copilot'].static['Personal MCP server secrets'], '个人 MCP 服务器机密', browser);
+    assert.equal(zh['settings/copilot'].static['There are no personal MCP server secrets.'], '暂无个人 MCP 服务器机密。', browser);
+    assert.equal(zh['settings/copilot'].static['Add secret'], '添加机密', browser);
+    assert.equal(zh['settings/copilot'].static['Your repositories'], '您的仓库', browser);
+    assert.ok(
+      zh['settings/copilot'].static['. Enforcement begins July 27th, 2026 in version 1.1 of the GitHub Copilot app. The Copilot CLI policy continues to govern the GitHub Copilot App until version 1.1']
+        .startsWith('。强制策略将于 2026 年 7 月 27 日'),
+      `${browser}: Copilot app enforcement translation missing`,
+    );
+    assert.equal(translate(zh['settings/copilot'].regexp, '0 additional organizations'), '0 个其他组织', browser);
+    assert.equal(translate(zh['settings/copilot'].regexp, '1 additional organization'), '1 个其他组织', browser);
+  }
+});
+
+test('v3.1.7 Tier A locale cleanup removes dead blocks, duplicates, and legacy 1.9.2 config', () => {
+  for (const [browser, file] of locales) {
+    const src = readFileSync(file, 'utf8');
+    const localeData = loadLocale(file);
+    const zh = localeData['zh-CN'];
+
+    assert.equal(zh.title, undefined, `${browser}: dead title block should be removed`);
+    assert.equal(zh['organizations/plan'], undefined, `${browser}: dead organizations/plan block should be removed`);
+    for (const key of ['rePageClass', 'reIgnoreClass', 'reIgnoreItemprop', 'reIgnoreId', 'reIgnoreTag']) {
+      assert.equal(Object.hasOwn(localeData.conf, key), false, `${browser}: legacy conf.${key} should be removed`);
+    }
+
+    assert.equal(zh['payment-module'].static['PayPal update'], 'PayPal 更新', browser);
+    assert.equal(zh.projects.static['Add collaborator'], '添加协作者', browser);
+    assert.equal(Object.hasOwn(zh['repository/agents'].static, '使用 AI。请检查错误。'), false, browser);
+
+    const lines = src.split(/\r?\n/);
+    let curPage = null;
+    let curSub = null;
+    let seen = null;
+    const dups = [];
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const pm = line.match(/^I18N\["zh-CN"\]\["([^"]+)"\]\s*=\s*\{/);
+      if (pm) { curPage = pm[1]; curSub = null; continue; }
+      if (!curPage) continue;
+      if (/^\s*"static"\s*:\s*\{/.test(line) && !curSub) {
+        curSub = 'static'; seen = new Map(); continue;
+      }
+      if (/^\s*"title"\s*:\s*\{/.test(line) && !curSub) { curSub = 'title'; continue; }
+      if (curSub === 'title' && /^\s*"static"\s*:\s*\{/.test(line)) {
+        curSub = 'title.static'; seen = new Map(); continue;
+      }
+      if (curSub === 'static' || curSub === 'title.static') {
+        const kv = line.match(/^\s*"((?:[^"\\]|\\.)*)"\s*:\s*"((?:[^"\\]|\\.)*)"\s*,?\s*(?:\/\/.*)?$/);
+        if (kv) {
+          let k;
+          try { k = JSON.parse(`"${kv[1]}"`); } catch { k = kv[1]; }
+          if (seen.has(k)) dups.push(`${curPage}:${curSub}:${k}@${i + 1}`);
+          else seen.set(k, i + 1);
+        }
+        if (/^\s*\},?\s*(?:\/\/.*)?$/.test(line)) curSub = curSub === 'title.static' ? 'title' : null;
+      } else if (curSub === 'title' && /^\s*\},?\s*(?:\/\/.*)?$/.test(line)) {
+        curSub = null;
+      }
+    }
+    assert.deepEqual(dups, [], `${browser}: unexpected duplicate static keys`);
+  }
+});
+
+test('same-URL turbo:load and refreshAfterHistoryNavigation do not reset runEpoch', () => {
+  for (const [browser, file] of contentScripts) {
+    const content = readFileSync(file, 'utf8');
+    const turboBlock = content.match(/document\.addEventListener\('turbo:load', \(\) => \{[\s\S]*?if \(!FeatureSet\.enable_extension\)/);
+    assert.ok(turboBlock, `${browser}: turbo:load handler missing`);
+    assert.match(turboBlock[0], /if \(docUrlChanged\) \{[\s\S]*?readmeRuntime\.runEpoch[\s\S]*?\}/, `${browser}: turbo:load runEpoch++ must be inside if (docUrlChanged)`);
+
+    const navBlock = content.match(/function refreshAfterHistoryNavigation\([\s\S]*?if \(!FeatureSet\.enable_extension \|\| !document\.body\)/);
+    assert.ok(navBlock, `${browser}: refreshAfterHistoryNavigation missing`);
+    assert.match(navBlock[0], /if \(docUrlChanged\) \{[\s\S]*?readmeRuntime\.runEpoch[\s\S]*?\}/, `${browser}: refreshAfterHistoryNavigation runEpoch++ must be inside if (docUrlChanged)`);
+  }
+});

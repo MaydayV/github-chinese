@@ -751,7 +751,20 @@ ${renderDarkScopeCss(['[data-color-mode="dark"]', '[data-color-mode="light"][dat
                 const groupSize = usesAiBatchLimits
                     ? README_CONFIG.OPENAI_PROGRESSIVE_GROUP_SIZE
                     : README_CONFIG.PROGRESSIVE_GROUP_SIZE;
-                const groups = buildProgressiveTaskGroupsByBlock(translatedEl, tasks, groupSize, ISSUE_PR_CONFIG.BLOCK_SELECTOR);
+                const maxGroupItems = usesAiBatchLimits
+                    ? README_CONFIG.OPENAI_MAX_BATCH_ITEMS
+                    : README_CONFIG.MAX_BATCH_ITEMS;
+                const maxGroupChars = usesAiBatchLimits
+                    ? README_CONFIG.OPENAI_MAX_BATCH_CHARS
+                    : README_CONFIG.MAX_BATCH_CHARS;
+                const groups = buildProgressiveTaskGroupsByBlock(
+                    translatedEl,
+                    tasks,
+                    groupSize,
+                    ISSUE_PR_CONFIG.BLOCK_SELECTOR,
+                    maxGroupItems,
+                    maxGroupChars,
+                );
 
                 for (let index = 0; index < groups.length; index += 1) {
                     if (!isRunValid()) {

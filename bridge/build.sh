@@ -4,6 +4,9 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 BRIDGE_DIR="$ROOT_DIR/bridge"
 RELEASE_DIR="$ROOT_DIR/release"
+BRIDGE_VERSION="1.1.0"
+BRIDGE_BUILD_DATE="2026-12-16"
+BRIDGE_BUILD_NUM="2"
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ghcn-bridge-build.XXXXXX")"
 
 cleanup() {
@@ -22,18 +25,20 @@ echo "[bridge] Running Go vet & unit tests..."
   cd "$BRIDGE_DIR"
   go vet ./...
   GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet ./...
-  go test -v ./...
+  go test -race -v ./...
 )
 
-echo "[bridge] Building Windows amd64 tray executable..."
+VERSION_LDFLAGS="-X main.bridgeVersion=$BRIDGE_VERSION -X main.bridgeBuildDate=$BRIDGE_BUILD_DATE"
+
+echo "[bridge] Building Windows amd64 tray executable (v$BRIDGE_VERSION)..."
 WIN_OUT="$RELEASE_DIR/index-translate-bridge-windows-amd64.exe"
 (
   cd "$BRIDGE_DIR"
   GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
-    go build -trimpath -ldflags "-H=windowsgui -s -w" -o "$WIN_OUT" .
+    go build -trimpath -ldflags "-H=windowsgui -s -w $VERSION_LDFLAGS" -o "$WIN_OUT" .
 )
 
-echo "[bridge] Building macOS arm64 & x86_64 binaries..."
+echo "[bridge] Building macOS arm64 & x86_64 binaries (v$BRIDGE_VERSION)..."
 MACOS_MIN_VERSION="13.0"
 MAC_ARM="$WORK_DIR/bridge-darwin-arm64"
 MAC_AMD="$WORK_DIR/bridge-darwin-amd64"
@@ -43,11 +48,11 @@ MAC_UNI="$WORK_DIR/bridge-darwin-universal"
   MACOSX_DEPLOYMENT_TARGET="$MACOS_MIN_VERSION" \
     CGO_CFLAGS="-mmacosx-version-min=$MACOS_MIN_VERSION" \
     CGO_LDFLAGS="-mmacosx-version-min=$MACOS_MIN_VERSION" \
-    GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 go build -trimpath -ldflags "-s -w" -o "$MAC_ARM" .
+    GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 go build -trimpath -ldflags "-s -w $VERSION_LDFLAGS" -o "$MAC_ARM" .
   MACOSX_DEPLOYMENT_TARGET="$MACOS_MIN_VERSION" \
     CGO_CFLAGS="-mmacosx-version-min=$MACOS_MIN_VERSION" \
     CGO_LDFLAGS="-mmacosx-version-min=$MACOS_MIN_VERSION" \
-    GOOS=darwin GOARCH=amd64 CGO_ENABLED=1 go build -trimpath -ldflags "-s -w" -o "$MAC_AMD" .
+    GOOS=darwin GOARCH=amd64 CGO_ENABLED=1 go build -trimpath -ldflags "-s -w $VERSION_LDFLAGS" -o "$MAC_AMD" .
 )
 lipo -create -output "$MAC_UNI" "$MAC_ARM" "$MAC_AMD"
 
@@ -66,14 +71,14 @@ sips -z 512 512   "$SRC_ICON" --out "$ICONSET/icon_256x256@2x.png" >/dev/null
 sips -z 512 512   "$SRC_ICON" --out "$ICONSET/icon_512x512.png" >/dev/null
 iconutil -c icns "$ICONSET" -o "$WORK_DIR/AppIcon.icns"
 
-echo "[bridge] Assembling IndexTranslateBridge.app..."
+echo "[bridge] Assembling IndexTranslateBridge.app (v$BRIDGE_VERSION)..."
 APP_DIR="$WORK_DIR/IndexTranslateBridge.app"
 mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
 cp "$MAC_UNI" "$APP_DIR/Contents/MacOS/IndexTranslateBridge"
 chmod +x "$APP_DIR/Contents/MacOS/IndexTranslateBridge"
 cp "$WORK_DIR/AppIcon.icns" "$APP_DIR/Contents/Resources/AppIcon.icns"
 
-cat > "$APP_DIR/Contents/Info.plist" <<'PLIST'
+cat > "$APP_DIR/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -95,11 +100,11 @@ cat > "$APP_DIR/Contents/Info.plist" <<'PLIST'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>1.0.0</string>
+  <string>$BRIDGE_VERSION</string>
   <key>CFBundleVersion</key>
-  <string>1</string>
+  <string>$BRIDGE_BUILD_NUM</string>
   <key>LSMinimumSystemVersion</key>
-  <string>13.0</string>
+  <string>$MACOS_MIN_VERSION</string>
   <key>LSUIElement</key>
   <true/>
   <key>NSHighResolutionCapable</key>

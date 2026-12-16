@@ -57,7 +57,7 @@
 
 - 覆盖 `github.com`、`gist.github.com`、`skills.github.com`、`education.github.com`、`www.githubstatus.com`
 - 使用内置词库与规则在本地执行界面翻译，无需依赖在线翻译服务
-- 支持仓库 README 和侧栏 About 描述的英文内容翻译（可选）：默认选用哔哩哔哩翻译（Bilibili Index-Translate，免费免 Key，提供 [Win/macOS 一键托盘代理](https://github.com/MaydayV/github-chinese/releases/tag/bridge-v1.0.0) 或官方脚本 `call_api.py --serve`），并内置 DeepSeek、火山方舟、Kimi、智谱 GLM、MiniMax、Qwen、Qwen-MT、DeepL、Google Cloud Translation、Azure Translator 与 OpenAI 兼容接口
+- 支持仓库 README 和侧栏 About 描述的英文内容翻译（可选）：默认选用哔哩哔哩翻译（Bilibili Index-Translate，免费免 Key，提供 [Win/macOS 一键托盘代理](https://github.com/MaydayV/github-chinese/releases/tag/bridge-v1.1.0) 或官方脚本 `call_api.py --serve`），并内置 DeepSeek、火山方舟、Kimi、智谱 GLM、MiniMax、Qwen、Qwen-MT、DeepL、Google Cloud Translation、Azure Translator 与 OpenAI 兼容接口
 - 支持 Issue / Pull Request / Discussions / Release 正文翻译（可选）：复用同一套翻译接口配置，可手动翻译单条正文或评论，并在原文、译文、双语视图间切换
 - 支持仓库首页 AI 速读胶囊 (TL;DR) 与开源协作 AI 润色助手（可选）：在仓库主页一键提炼项目核心定位与选型要点，在 Issue / PR / 评论框内将中文描述润色为地道英文；所有注入界面、设置页及弹窗全面适配深色/浅色与跟随系统主题
 - 弹窗提供总开关；切换后若当前标签页为 GitHub 页面，将自动刷新并立即生效
@@ -157,6 +157,15 @@ node script/locale-maintenance.js coverage /path/to/github-chinese-ui-misses.jso
 `check` 校验三端一致性、词条和规则格式，并报告同块静态词条、同页面正则的冲突；`--strict` 将冲突提示视为失败。`harvest` 去重并过滤导出样本，`coverage` 检查这些历史漏译样本在当前内置词库中的覆盖情况，不代表整个 GitHub 的覆盖率，也不计入个人自定义词条。恢复备份不会自动授予翻译接口的域名访问权限；首次使用请到“翻译接口”确认设置。
 
 ## 🔄 更新日志
+
+### v3.1.7 (2026-12-16)
+
+1. 修复并补全 19 个组织与组织仓库新版页面的路由匹配与词库覆盖（含组织许可、角色分配、拉取请求策略、安全配置、代码质量、部署密钥、合规性、规则集洞察与仪表板、Copilot 访问互联网/MCP/议题建议及个人访问令牌等）
+1. 同步社区最新词库并扩充个人与组织 Copilot 智能体、自动化、代码审查、安全配置、不可变发行版、Actions 策略及 AI 用量计费明细汉化，同时清理历史冗余与失效词条
+1. 修复仓库 README 与简介在页面动态渲染后偶发不自动翻译、分段加载首屏偏慢及重复消耗额度的问题，并完善界面漏译记录的覆盖范围与隐私脱敏
+1. 优化日期与相对时间显示，按中文语序自动转换英文日期与相对时间（如 `2026年1月5日`、`2天前`）；修复时间线用户名误译并加固导航栏防回写
+1. 升级配套哔哩哔哩翻译本地托盘代理至 `v1.1.0`（2026-12-16）：加强本机访问来源安全校验、启用连接复用提升批量翻译速度、完善 Win / macOS 托盘稳定性与异常提示，并在设置页支持版本检测与升级提醒
+1. Chrome、Edge、Firefox 三端同步更新
 
 ### v3.1.6 (2026-12-05)
 

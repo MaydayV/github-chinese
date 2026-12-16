@@ -119,13 +119,23 @@ var GhcnMaintenance = (() => {
             });
         });
     }
-    function collectable(text, pathname = '') {
+    function collectable(text, pathname = '', options = {}) {
         if (typeof text !== 'string' || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(text)) return false;
         const normalized = normalize(text);
-        return normalized.length >= 6 && normalized.length <= 200
-            && !/(?:settings|billing|security|tokens|secrets|credentials|login|sessions?|password_reset|account_verifications|two-factor|oauth|audit-log|enterprises|sso|people|invitations)(?:\/|$)/i.test(pathname)
-            && /[a-z]{2,}\s+[a-z]{2,}/i.test(normalized)
-            && !/(?:https?:|www\.|@|\b(?:sk|ghp|github_pat)[_-]|\bgh[opusr]_[A-Za-z0-9_]+|\bxox[baprs]-[A-Za-z0-9-]+|\bAKIA[0-9A-Z]{16}\b|\bBearer\s+\S+|\beyJ[A-Za-z0-9_-]{10,}|\b[0-9a-f]{16,}\b|[\/\\]|[\u4e00-\u9fff])/i.test(normalized);
+        if (/(?:login|sessions?|password_reset|account_verifications|two-factor|oauth|audit-log|enterprises|sso|people|invitations|credentials|payment)(?:\/|$)/i.test(pathname)) {
+            return false;
+        }
+        if (options?.route === true) {
+            return /^\/[a-z0-9/_<>-]{1,120}$/i.test(normalized);
+        }
+        const singleWord = Boolean(options?.singleWord);
+        const minLen = singleWord ? 3 : 4;
+        if (normalized.length < minLen || normalized.length > 260) return false;
+        const shapeOk = /[a-z]{2,}\s+[a-z]{2,}/i.test(normalized)
+            || /^[A-Z][a-z]{1,20}\/[A-Z][a-z]{1,20}$/.test(normalized)
+            || (singleWord && /^[A-Z][a-z]{2,24}$/.test(normalized));
+        return shapeOk
+            && !/(?:https?:|www\.|@|\b(?:sk|ghp|github_pat)[_-]|\bgh[opusr]_[A-Za-z0-9_]+|\bxox[baprs]-[A-Za-z0-9-]+|\bAKIA[0-9A-Z]{16}\b|\bBearer\s+\S+|\beyJ[A-Za-z0-9_-]{10,}|\bAIza[0-9A-Za-z_-]{20,}|-----BEGIN|\b[0-9a-f]{16,}\b|(?:\/\/|^\/|\/.*\/)|\\|[\u4e00-\u9fff])/i.test(normalized);
     }
     function settings(input, defaults, allowSecrets = false) {
         if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('无效的设置配置。');

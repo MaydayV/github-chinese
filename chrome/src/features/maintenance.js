@@ -47,23 +47,72 @@
         }
     }
 
-    function recordUiMiss(rawText) {
+    const recordedUnmappedRoutes = new Set();
+
+    function sanitizeUnmappedRoutePath(pathname) {
+        const raw = String(pathname || '').split('?')[0].split('#')[0];
+        const parts = raw.split('/').filter(Boolean);
+        if (!parts.length) return '';
+
+        const repoNwo = typeof document !== 'undefined'
+            ? (document.head?.querySelector?.('meta[name="octolytics-dimension-repository_nwo"]')?.content?.trim() || '')
+            : '';
+        if ((parts[0] === 'organizations' || parts[0] === 'orgs' || parts[0] === 'users') && parts.length >= 2) {
+            parts[1] = parts[0] === 'users' ? '<user>' : '<org>';
+        } else if (repoNwo && parts.length >= 2 && `${parts[0]}/${parts[1]}`.toLowerCase() === repoNwo.toLowerCase()) {
+            parts[0] = '<owner>';
+            parts[1] = '<repo>';
+        }
+
+        const sanitized = '/' + parts.map((seg, index) => {
+            if (seg === '<org>' || seg === '<user>' || seg === '<owner>' || seg === '<repo>') return seg;
+            if (/^\d+$/.test(seg)) return '<id>';
+            if (index >= 2 && /^[0-9a-f]{7,}$/i.test(seg)) return '<hash>';
+            return seg;
+        }).join('/');
+
+        return /^\/[a-z0-9/_<>-]{1,120}$/i.test(sanitized) ? sanitized : '';
+    }
+
+    function recordUnmappedRoute(pathname) {
+        if (!FeatureSet.collect_ui_misses || !FeatureSet.enable_extension) return;
         const publicMeta = typeof document !== 'undefined'
             ? document.querySelector?.('meta[name="octolytics-dimension-repository_public"]')
             : null;
         if (publicMeta && publicMeta.getAttribute('content') !== 'true') return;
+        const sanitized = sanitizeUnmappedRoutePath(pathname);
+        if (!sanitized || recordedUnmappedRoutes.has(sanitized)) return;
+        recordedUnmappedRoutes.add(sanitized);
+        recordUiMiss(sanitized, { page: '_unmapped_route', kind: 'route' });
+    }
+
+    function recordUiMiss(rawText, options = {}) {
+        const publicMeta = typeof document !== 'undefined'
+            ? document.querySelector?.('meta[name="octolytics-dimension-repository_public"]')
+            : null;
+        if (publicMeta && publicMeta.getAttribute('content') !== 'true') return;
+        const kind = (options?.kind === 'label' || options?.kind === 'title' || options?.kind === 'route')
+            ? options.kind
+            : '';
+        const page = options?.page || pageConfig.currentPageType;
+        if (!page) return;
         const text = GhcnMaintenance.normalize(rawText);
         if (!FeatureSet.collect_ui_misses || !FeatureSet.enable_extension
-            || !GhcnMaintenance.collectable(text, window.location.pathname) || uiMisses.size >= 200) return;
-        const page = pageConfig.currentPageType;
-        if (!page) return;
+            || !GhcnMaintenance.collectable(text, window.location.pathname, {
+                singleWord: kind === 'label' || kind === 'title',
+                route: kind === 'route',
+            })
+            || uiMisses.size >= 200) return;
         const key = page + '\n' + text;
-        const row = uiMisses.get(key) || { page, text, count: 0 };
+        const row = uiMisses.get(key) || (kind ? { page, text, kind, count: 0 } : { page, text, count: 0 });
+        if (kind && !row.kind) row.kind = kind;
         row.count++;
         uiMisses.set(key, row);
         uiMissCapturedAt = Date.now();
         if (uiMissTimer) return;
-        uiMissTimer = window.setTimeout(() => {
+        let flushed = false;
+        const timerId = window.setTimeout(() => {
+            flushed = true;
             uiMissTimer = 0;
             const rows = [...uiMisses.values()];
             const capturedAt = uiMissCapturedAt || Date.now();
@@ -77,6 +126,7 @@
                 console.info('[词库维护] 日志未保存，请刷新页面。');
             }
         }, 2000);
+        uiMissTimer = flushed ? 0 : timerId;
     }
 
     const chineseReadme = { state: null, pending: null, cache: new Map(), failures: new Map(), bypass: new WeakMap() };

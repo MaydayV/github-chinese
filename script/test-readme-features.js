@@ -285,6 +285,29 @@ assert.strictEqual(
   ]) {
     assert.strictEqual(isLikelyTechnicalReadmeText(text, makeNode(tags)), false, `列表/表格普通英文虚词不应被当成参数键名跳过: ${text}`);
   }
+  for (const [text, tags] of [
+    ['@melgarafael', ['li', 'a[href]']],
+    ['youtube.com/@melgarafael', ['li', 'a[href]']],
+    ['(RAG) ·', ['td', 'table']],
+    ['Rafael César', ['td', 'a[href]', 'sub', 'b', 'table']],
+    ['thiago barbosa', ['td', 'a[href]', 'sub', 'b', 'table']],
+  ]) {
+    assert.strictEqual(isLikelyOpaqueReadmeLabel(text, makeNode(tags)), true, `账号/URL/@路径/贡献者人名/缩写标识应跳过: ${text}`);
+  }
+  assert.strictEqual(
+    isLikelyTechnicalReadmeText('Cookie SameSite=Strict, HttpOnly', makeNode(['td', 'table'])),
+    true,
+    'Key=Value 技术头片段应跳过',
+  );
+  assert.strictEqual(
+    isLikelyTechnicalReadmeText('Use option mode=fast when running tests.', makeNode(['p'])),
+    false,
+    '含普通英文句子的配置说明不应误跳过',
+  );
+}
+
+for (const frag of ['o', ': o', ' a ']) {
+  assert.strictEqual(shouldSkipReadmeText(frag.trim()), true, `孤立单字母碎片应跳过: ${frag}`);
 }
 
 assert.strictEqual(
@@ -1136,6 +1159,283 @@ async function runReadmePipelineTests() {
   assert.strictEqual(foreignObjNode.removed, true);
   assert.strictEqual(turboDiv.hasAttribute('data-turbo'), false, 'sanitizeCachedHtmlTree 应移除裸 data-turbo 属性');
   assert.strictEqual(turboDiv.hasAttribute('class'), true);
+
+  // 22. buildProgressiveTaskGroups 应同时受 maxGroupItems 与 maxGroupChars 限制，避免首屏含多链接块被迫串行拆分多批导致迟迟不渲染
+  const denseBlocksDoc = createFakeNode(1, '', null, 'ARTICLE');
+  const denseTasks = [];
+  for (let b = 0; b < 8; b += 1) {
+    const pEl = createFakeNode(1, '', denseBlocksDoc, 'P');
+    pEl.closest = (sel) => (sel.split(',').some((s) => s.trim().toLowerCase() === 'p') ? pEl : null);
+    const segCount = b === 0 ? 11 : (b < 5 ? 3 : 1);
+    for (let s = 0; s < segCount; s += 1) {
+      const txt = `Segment ${b}-${s} documentation text`;
+      const tNode = createFakeNode(3, txt, pEl);
+      pEl.childNodes.push(tNode);
+      denseTasks.push({ node: tNode, rawText: txt, trimmedText: txt, normalizedText: txt });
+    }
+    denseBlocksDoc.childNodes.push(pEl);
+  }
+  assert.strictEqual(denseTasks.length, 27);
+  const cappedGroups = sandbox.buildProgressiveTaskGroups(denseBlocksDoc, denseTasks, 8, 8, 3200);
+  assert.ok(cappedGroups.length >= 4, '27 条任务在 8 条上限下应拆分为至少 4 组');
+  assert.strictEqual(cappedGroups.flat().length, 27, '拆组后任务总数不得丢失');
+  for (const grp of cappedGroups) {
+    const uniq = new Set(grp.map((t) => t.normalizedText));
+    assert.ok(uniq.size <= 8, `每组唯一文案数不得超过 8，实际为 ${uniq.size}`);
+  }
+
+  // 23. 同页 React 水合替换 SSR README 节点时，不应中止在途请求，应重绑并重放已翻译文本至新 DOM 与缓存
+  const makeConnectedDoc = (items) => {
+    const doc = buildDocTree(items);
+    doc.contains = (node) => Boolean(node && (node === doc || node.parentElement === doc || doc.childNodes.includes(node.parentElement)));
+    return doc;
+  };
+  const detachTree = (root) => {
+    root.isConnected = false;
+    for (const el of root.childNodes) {
+      el.isConnected = false;
+      for (const ch of el.childNodes) ch.isConnected = false;
+    }
+  };
+  const ssrReadmeItems = [
+    { text: 'DeskcommCRM Open Source Sales OS' },
+    { text: 'AI agents that qualify leads on WhatsApp automatically.' },
+  ];
+  const ssrReadme = makeConnectedDoc(ssrReadmeItems);
+  const hydratedReadme = makeConnectedDoc(ssrReadmeItems);
+  const origQuerySelectorAll = sandbox.document.querySelectorAll;
+  const origQuerySelector = sandbox.document.querySelector;
+  let liveReadmeCandidate = ssrReadme;
+  let hydrationTriggered = false;
+  sandbox.document.querySelectorAll = (sel) => (sel.includes('markdown-body') && liveReadmeCandidate ? [liveReadmeCandidate] : []);
+  sandbox.document.querySelector = (sel) => (sandbox.document.querySelectorAll(sel)[0] || null);
+  sandbox.getRepoCachedTranslation = async () => null;
+  let hydrationSavedCache = null;
+  sandbox.upsertRepoCachedTranslation = async (_key, entry) => { hydrationSavedCache = entry; };
+  vm.runInContext(`
+    FeatureSet.enable_extension = true;
+    FeatureSet.enable_readme_translation = true;
+    FeatureSet.readme_enable_progressive = true;
+    readmeRuntime.translationCache.clear();
+    readmeRuntime.preservedCache.clear();
+  `, sandbox);
+  batchCalls = [];
+  translateHandler = async (batch) => {
+    if (!hydrationTriggered) {
+      hydrationTriggered = true;
+      detachTree(ssrReadme);
+      liveReadmeCandidate = hydratedReadme;
+    }
+    return { translations: batch.map((t) => `已译:${t}`), tokens: 25 };
+  };
+  try {
+    await sandbox.translateReadmeElement(ssrReadme, 'DOMContentLoaded', { events: [] });
+    assert.strictEqual(hydrationTriggered, true);
+    assert.strictEqual(hydratedReadme.childNodes[0].childNodes[0].data, '已译:DeskcommCRM Open Source Sales OS', '水合后的新 README DOM 必须收到在途翻译结果');
+    assert.strictEqual(hydratedReadme.childNodes[1].childNodes[0].data, '已译:AI agents that qualify leads on WhatsApp automatically.');
+    assert.ok(hydrationSavedCache?.complete, '水合重绑完成后应写入完整仓库缓存');
+
+    batchCalls = [];
+    await sandbox.translateReadmeElement(hydratedReadme, 'mutation', { events: [] });
+    assert.strictEqual(batchCalls.length, 0, '水合后的节点应记录已翻译指纹，后续 mutation 不得重复翻译');
+
+    // 24. Fail-closed：水合后节点若文本内容不一致或 URL 发生跳转，必须放弃回填且不写缓存
+    const ssrDifferent = makeConnectedDoc([{ text: 'Repo A overview paragraph text.' }]);
+    const wrongContentNode = makeConnectedDoc([{ text: 'Completely different Repo B README text.' }]);
+    liveReadmeCandidate = ssrDifferent;
+    hydrationSavedCache = null;
+    vm.runInContext('readmeRuntime.translationCache.clear();', sandbox);
+    translateHandler = async (batch) => {
+      detachTree(ssrDifferent);
+      liveReadmeCandidate = wrongContentNode;
+      return { translations: batch.map((t) => `误译:${t}`), tokens: 10 };
+    };
+    await sandbox.translateReadmeElement(ssrDifferent, 'DOMContentLoaded', { events: [] });
+    assert.strictEqual(wrongContentNode.childNodes[0].childNodes[0].data, 'Completely different Repo B README text.', '内容指纹不匹配时必须 fail-closed 拒绝回填');
+    assert.strictEqual(hydrationSavedCache, null, '内容指纹不匹配时不得写入仓库缓存');
+
+    const navOldDoc = makeConnectedDoc([{ text: 'Navigation cancel check sentence one.' }]);
+    liveReadmeCandidate = navOldDoc;
+    vm.runInContext('readmeRuntime.translationCache.clear();', sandbox);
+    translateHandler = async (batch) => {
+      sandbox.window.location.href = 'https://github.com/owner/repo/issues';
+      return { translations: batch.map((t) => `不应写入:${t}`), tokens: 10 };
+    };
+    await sandbox.translateReadmeElement(navOldDoc, 'DOMContentLoaded', { events: [] });
+    assert.strictEqual(navOldDoc.childNodes[0].childNodes[0].data, 'Navigation cancel check sentence one.', 'URL 切换后必须中止回填');
+
+    // 25. About 描述在 SSR -> React 水合替换后也应自动重绑到新节点并翻译
+    sandbox.window.location.href = 'https://github.com/owner/repo';
+    const makeAboutNode = (text) => {
+      const p = createFakeNode(1, '', null, 'P');
+      p.setAttribute = (k, v) => { p.attributes[k] = v; };
+      p.getAttribute = (k) => p.attributes[k] ?? null;
+      p.childNodes.push(createFakeNode(3, text, p));
+      return p;
+    };
+    const ssrAbout = makeAboutNode('Open-source AI sales OS for customer chats.');
+    const hydratedAbout = makeAboutNode('Open-source AI sales OS for customer chats.');
+    let liveAboutList = [ssrAbout];
+    sandbox.document.querySelectorAll = (sel) => (sel.includes('SidebarAbout') || sel.includes('tmp-my-3') ? liveAboutList : []);
+    vm.runInContext('readmeRuntime.translationCache.clear();', sandbox);
+    translateHandler = async (batch) => {
+      ssrAbout.isConnected = false;
+      ssrAbout.childNodes[0].isConnected = false;
+      liveAboutList = [hydratedAbout];
+      return { translations: batch.map((t) => `已译About:${t}`), tokens: 15 };
+    };
+    const aboutTranslatedCount = await sandbox.translateRepoAboutDescription({ events: [] }, 'DOMContentLoaded');
+    assert.strictEqual(aboutTranslatedCount, 1, 'About 水合换节点后应重绑并完成翻译');
+    assert.strictEqual(hydratedAbout.childNodes[0].data, '已译About:Open-source AI sales OS for customer chats.');
+    assert.strictEqual(hydratedAbout.attributes['data-ghcn-about-translated'], 'true');
+
+    // 26. 水合在代码块注入 "Copy code to clipboard" 等交互工具提示时，getStableReadmeTextHash 应忽略这些 chrome 保持指纹一致并成功重绑
+    const OrigDOMParser = sandbox.DOMParser;
+    sandbox.DOMParser = class {
+      parseFromString(html) {
+        const makeBody = () => {
+          const rows = html.trim().startsWith('[') ? JSON.parse(html) : [];
+          let children = rows.map((row) => {
+            const el = createFakeNode(1, '', null, row.tag || 'P');
+            el.chrome = Boolean(row.chrome);
+            el.remove = () => { children = children.filter((item) => item !== el); };
+            el.childNodes.push(createFakeNode(3, row.text, el));
+            return el;
+          });
+          return {
+            get childNodes() { return children; },
+            get textContent() { return children.map((el) => el.childNodes[0]?.data || '').join(' '); },
+            querySelectorAll(sel) {
+              return sel.includes('CopyToClipboard') || sel.includes('aria-hidden')
+                ? children.filter((el) => el.chrome)
+                : [];
+            },
+            cloneNode: () => makeBody(),
+          };
+        };
+        return { body: makeBody() };
+      }
+    };
+    const ssrWithChromeHash = sandbox.getStableReadmeTextHash(JSON.stringify([
+      { tag: 'P', text: 'Run install script' },
+    ]));
+    const hydratedWithTooltipHtml = JSON.stringify([
+      { tag: 'P', text: 'Run install script' },
+      { tag: 'SPAN', text: 'Copy code to clipboard', chrome: true },
+    ]);
+    assert.strictEqual(
+      sandbox.getStableReadmeTextHash(hydratedWithTooltipHtml),
+      ssrWithChromeHash,
+      'getStableReadmeTextHash 应剥离 CopyToClipboard / aria-hidden 等水合交互提示再计算指纹',
+    );
+    const ssrChromeDoc = makeConnectedDoc([{ tag: 'P', text: 'Run install script' }]);
+    const hydratedChromeDoc = makeConnectedDoc([{ tag: 'P', text: 'Run install script' }]);
+    const tooltipSpan = createFakeNode(1, '', hydratedChromeDoc, 'SPAN');
+    tooltipSpan.closest = (sel) => (sel.includes('aria-hidden') ? tooltipSpan : null);
+    tooltipSpan.childNodes.push(createFakeNode(3, 'Copy code to clipboard', tooltipSpan));
+    hydratedChromeDoc.childNodes.push(tooltipSpan);
+    Object.defineProperty(hydratedChromeDoc, 'innerHTML', {
+      get() {
+        return JSON.stringify(hydratedChromeDoc.childNodes.map((el) => ({
+          tag: el.tagName,
+          text: el.childNodes[0]?.data || '',
+          ...(el === tooltipSpan ? { chrome: true } : {}),
+        })));
+      },
+    });
+    liveReadmeCandidate = ssrChromeDoc;
+    let chromeRebindHydrated = false;
+    vm.runInContext('FeatureSet.readme_enable_progressive = true; readmeRuntime.translationCache.clear();', sandbox);
+    translateHandler = async (batch) => {
+      if (!chromeRebindHydrated) {
+        chromeRebindHydrated = true;
+        detachTree(ssrChromeDoc);
+        liveReadmeCandidate = hydratedChromeDoc;
+      }
+      return { translations: batch.map((t) => `已译Chrome:${t}`), tokens: 12 };
+    };
+    await sandbox.translateReadmeElement(ssrChromeDoc, 'DOMContentLoaded', { events: [] });
+    assert.strictEqual(
+      hydratedChromeDoc.childNodes[0].childNodes[0].data,
+      '已译Chrome:Run install script',
+      '注入 Copy code to clipboard 后仍应成功重绑并翻译',
+    );
+
+    // 27. Fail-fast：若水合替换后正文内容完全不同（multi-batch），后续未开始的批次应立即取消且不写缓存
+    sandbox.DOMParser = OrigDOMParser;
+    const replacedOtherDoc = makeConnectedDoc([
+      { text: 'Unrelated repo first sentence.' },
+      { text: 'Unrelated repo second sentence.' },
+    ]);
+    hydrationSavedCache = null;
+    batchCalls = [];
+    vm.runInContext('FeatureSet.readme_enable_progressive = true; readmeRuntime.translationCache.clear();', sandbox);
+    // 构造 10 个 block 保证拆成 >=2 组且 concurrency=1 串行验证
+    const tenBlocksDoc = makeConnectedDoc(Array.from({ length: 10 }, (_, idx) => ({ text: `Fail-fast source line ${idx + 1}.` })));
+    liveReadmeCandidate = tenBlocksDoc;
+    let failFastCalls = 0;
+    translateHandler = async (batch) => {
+      failFastCalls += 1;
+      if (failFastCalls === 1) {
+        detachTree(tenBlocksDoc);
+        liveReadmeCandidate = replacedOtherDoc;
+      }
+      return { translations: batch.map((t) => `已译:${t}`), tokens: 10 };
+    };
+    const origConc = sandbox.README_CONFIG.TRANSLATION_CONCURRENCY;
+    sandbox.README_CONFIG.TRANSLATION_CONCURRENCY = 1;
+    try {
+      await sandbox.translateReadmeElement(tenBlocksDoc, 'DOMContentLoaded', { events: [] });
+    } finally {
+      sandbox.README_CONFIG.TRANSLATION_CONCURRENCY = origConc;
+    }
+    assert.strictEqual(failFastCalls, 1, '内容不匹配触发 targetInvalidated 后应立即取消剩余未执行批次');
+    assert.strictEqual(replacedOtherDoc.childNodes[0].childNodes[0].data, 'Unrelated repo first sentence.');
+    assert.strictEqual(hydrationSavedCache, null, 'targetInvalidated 后不得写入仓库缓存');
+
+    // 28. 单条重试 (preferSingleItem) HTTP 成功仍原样返回时，应记录入 preservedTexts 并升级为 complete:true，下次刷新 0 Token 命中缓存；但 parse 降级不得记入 preservedTexts
+    const retryPreserveDoc = makeConnectedDoc([
+      { text: 'Normal translatable sentence.' },
+      { text: 'Untranslated opaque clause returned verbatim.' },
+    ]);
+    liveReadmeCandidate = retryPreserveDoc;
+    hydrationSavedCache = null;
+    batchCalls = [];
+    vm.runInContext('FeatureSet.readme_enable_progressive = false; readmeRuntime.translationCache.clear(); readmeRuntime.preservedCache.clear();', sandbox);
+    translateHandler = async (batch) => ({
+      translations: batch.map((t) => (t.startsWith('Normal') ? '可翻译的普通句子。' : t)),
+      tokens: 15,
+    });
+    await sandbox.translateReadmeElement(retryPreserveDoc, 'DOMContentLoaded', { events: [] });
+    assert.strictEqual(hydrationSavedCache?.complete, true, 'retry_1 确认原样返回后应标记为 complete:true');
+    assert.ok(
+      hydrationSavedCache?.preservedTexts?.includes('Untranslated opaque clause returned verbatim.'),
+      'retry_1 成功确认后应存入 preservedTexts',
+    );
+    batchCalls = [];
+    sandbox.getRepoCachedTranslation = async () => hydrationSavedCache;
+    await sandbox.translateReadmeElement(retryPreserveDoc, 'DOMContentLoaded', { events: [] });
+    assert.strictEqual(batchCalls.length, 0, '后续刷新应直接命中 complete:true 缓存实现 0 Token 消耗');
+
+    const retryFailDoc = makeConnectedDoc([{ text: 'Sentence hitting malformed JSON response.' }]);
+    liveReadmeCandidate = retryFailDoc;
+    hydrationSavedCache = null;
+    sandbox.getRepoCachedTranslation = async () => null;
+    vm.runInContext('readmeRuntime.translationCache.clear(); readmeRuntime.preservedCache.clear();', sandbox);
+    translateHandler = async () => { throw sandbox.createRecoverableTranslationError('bad json'); };
+    await sandbox.translateReadmeElement(retryFailDoc, 'DOMContentLoaded', { events: [] });
+    assert.strictEqual(hydrationSavedCache, null);
+    assert.strictEqual(
+      vm.runInContext("readmeRuntime.preservedCache.has('sig|Sentence hitting malformed JSON response.')", sandbox),
+      false,
+      '解析/网络异常降级时不得误记入 preservedCache',
+    );
+  } finally {
+    sandbox.document.querySelectorAll = origQuerySelectorAll;
+    sandbox.document.querySelector = origQuerySelector;
+    sandbox.window.location.href = 'https://github.com/owner/repo';
+    vm.runInContext('FeatureSet.readme_enable_progressive = false;', sandbox);
+  }
 }
 
 runReadmePipelineTests()

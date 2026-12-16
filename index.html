@@ -31,7 +31,7 @@
     "alternateName": ["GitHub Chinese", "GitHub 中文化插件", "GitHub 汉化插件"],
     "applicationCategory": "BrowserApplication",
     "operatingSystem": "Chrome, Edge, Firefox",
-    "softwareVersion": "3.1.6",
+    "softwareVersion": "3.1.7",
     "url": "https://maydayv.github.io/github-chinese/",
     "downloadUrl": "https://chromewebstore.google.com/detail/emoeojemgbjcogiodobkpeohoailphgg",
     "installUrl": "https://chromewebstore.google.com/detail/emoeojemgbjcogiodobkpeohoailphgg",
@@ -486,7 +486,7 @@
       <a class="brand" href="#top">
         <img src="chrome/assets/icons/icon48.png" width="26" height="26" alt="GitHub 中文汉化翻译插件图标">
         <span>GitHub Chinese</span>
-        <span class="brand-ver">v3.1.6</span>
+        <span class="brand-ver">v3.1.7</span>
       </a>
       <nav class="nav-links" aria-label="主导航">
         <a href="#demo">实时对比</a>
@@ -509,7 +509,7 @@
   <main id="top" class="container">
     <section class="hero" aria-labelledby="hero-title">
       <div class="hero-app-icon"><img src="chrome/assets/icons/icon128.png" width="52" height="52" alt="GitHub 中文汉化翻译插件图标"></div>
-      <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span><span>GitHub Chinese · v3.1.6 · Chrome / Edge / Firefox · GPL-3.0</span></p>
+      <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span><span>GitHub Chinese · v3.1.7 · Chrome / Edge / Firefox · GPL-3.0</span></p>
       <h1 id="hero-title">全速汉化 GitHub，<br><span class="h1-accent">代码纹丝不动，快如原生自带。</span></h1>
       <p class="hero-copy">本地离线词库毫秒级汉化全站界面，零等待零闪烁；按需开启 AI 速读胶囊、双语正文与英文写作润色，直连你的模型接口。</p>
       <div class="hero-actions" aria-label="主要操作">
@@ -533,7 +533,7 @@
         <span>·</span>
         <span>开源协议 GPL-3.0</span>
       </div>
-      <p class="hero-note">v3.1.6 修复深色及跟随系统主题下速读卡片异常，大幅提升界面翻译响应速度，完善侧边栏与头像菜单汉化，设置页与弹窗全面适配深色模式。</p>
+      <p class="hero-note">v3.1.7 补齐组织与 Copilot 新版设置页面汉化、修复 README 动态加载与重复耗额问题，并同步升级哔哩哔哩翻译本地托盘代理至 v1.1.0。</p>
     </section>
 
     <section id="demo" class="stage-wrap" aria-label="X-Ray 实时中英对比与交互演示">
@@ -759,6 +759,20 @@
       </div>
       <!-- CHANGELOG:START -->
       <ol class="changelog-list">
+        <li class="changelog-item" id="v3-1-7">
+          <div class="changelog-meta">
+            <span class="changelog-version">v3.1.7</span>
+            <time class="changelog-date" datetime="2026-12-16">2026-12-16</time>
+          </div>
+          <ul class="changelog-points">
+            <li>修复并补全 19 个组织与组织仓库新版页面的路由匹配与词库覆盖（含组织许可、角色分配、拉取请求策略、安全配置、代码质量、部署密钥、合规性、规则集洞察与仪表板、Copilot 访问互联网/MCP/议题建议及个人访问令牌等）</li>
+            <li>同步社区最新词库并扩充个人与组织 Copilot 智能体、自动化、代码审查、安全配置、不可变发行版、Actions 策略及 AI 用量计费明细汉化，同时清理历史冗余与失效词条</li>
+            <li>修复仓库 README 与简介在页面动态渲染后偶发不自动翻译、分段加载首屏偏慢及重复消耗额度的问题，并完善界面漏译记录的覆盖范围与隐私脱敏</li>
+            <li>优化日期与相对时间显示，按中文语序自动转换英文日期与相对时间（如 <code>2026年1月5日</code>、<code>2天前</code>）；修复时间线用户名误译并加固导航栏防回写</li>
+            <li>升级配套哔哩哔哩翻译本地托盘代理至 <code>v1.1.0</code>（2026-12-16）：加强本机访问来源安全校验、启用连接复用提升批量翻译速度、完善 Win / macOS 托盘稳定性与异常提示，并在设置页支持版本检测与升级提醒</li>
+            <li>Chrome、Edge、Firefox 三端同步更新</li>
+          </ul>
+        </li>
         <li class="changelog-item" id="v3-1-6">
           <div class="changelog-meta">
             <span class="changelog-version">v3.1.6</span>
@@ -799,22 +813,22 @@
             <li>Chrome、Edge、Firefox 三端同步更新</li>
           </ul>
         </li>
-        <li class="changelog-item" id="v3-1-3">
-          <div class="changelog-meta">
-            <span class="changelog-version">v3.1.3</span>
-            <time class="changelog-date" datetime="2026-11-07">2026-11-07</time>
-          </div>
-          <ul class="changelog-points">
-            <li>修复部分含 <code>second</code> 等词汇的普通英文文本被误判为相对时间的问题</li>
-            <li>保留 <code>Less</code> 等样式表语言与专有名词原文，避免误译为“更少”</li>
-            <li>补充未登录首页、仓库项目空状态与拉取请求侧栏筛选项等界面词条</li>
-            <li>Chrome、Edge、Firefox 三端同步更新</li>
-          </ul>
-        </li>
       </ol>
       <details class="changelog-more">
-        <summary>查看更早的 38 个版本</summary>
+        <summary>查看更早的 39 个版本</summary>
         <ol class="changelog-list">
+          <li class="changelog-item" id="v3-1-3">
+            <div class="changelog-meta">
+              <span class="changelog-version">v3.1.3</span>
+              <time class="changelog-date" datetime="2026-11-07">2026-11-07</time>
+            </div>
+            <ul class="changelog-points">
+              <li>修复部分含 <code>second</code> 等词汇的普通英文文本被误判为相对时间的问题</li>
+              <li>保留 <code>Less</code> 等样式表语言与专有名词原文，避免误译为“更少”</li>
+              <li>补充未登录首页、仓库项目空状态与拉取请求侧栏筛选项等界面词条</li>
+              <li>Chrome、Edge、Firefox 三端同步更新</li>
+            </ul>
+          </li>
           <li class="changelog-item" id="v3-1-2">
             <div class="changelog-meta">
               <span class="changelog-version">v3.1.2</span>

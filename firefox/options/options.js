@@ -28,6 +28,9 @@ const DEFAULTS = {
   readme_index_translate_model: 'Index-Translate-35B-A3B',
 };
 
+const LATEST_BRIDGE_VERSION = '1.1.0';
+const LATEST_BRIDGE_DATE = '2026-12-16';
+
 const LOCAL_STORAGE_KEYS = {
   TRANSLATION_RECORDS: 'ghcn_readme_translation_records',
   REPO_CACHE: 'ghcn_readme_repo_cache',
@@ -678,7 +681,8 @@ function truncateText(text, maxLength) {
   return `${text.slice(0, maxLength)}...`;
 }
 
-async function proxyFetchJson(request) {
+async function proxyFetchJson(request, options = {}) {
+  const { withMeta = false } = options;
   const response = await new Promise((resolve, reject) => {
     chrome.runtime.sendMessage(
       {
@@ -700,20 +704,23 @@ async function proxyFetchJson(request) {
     throw new Error('后台未返回响应。');
   }
 
-  const { ok, status, statusText, body, error, userMessage } = response;
+  const { ok, status, statusText, body, error, userMessage, bridgeVersion = '', bridgeDate = '' } = response;
   if (userMessage) throw new Error(userMessage);
   if (!ok) {
     const details = body ? truncateText(body, 180) : (error || 'unknown error');
     throw new Error(`HTTP ${status} ${statusText} - ${details}`);
   }
 
-  if (!body) return null;
-
-  try {
-    return JSON.parse(body);
-  } catch {
-    throw new Error(`返回非 JSON 数据：${truncateText(body, 150)}`);
+  let data = null;
+  if (body) {
+    try {
+      data = JSON.parse(body);
+    } catch {
+      throw new Error(`返回非 JSON 数据：${truncateText(body, 150)}`);
+    }
   }
+
+  return withMeta ? { data, bridgeVersion, bridgeDate } : data;
 }
 
 async function testDeepL(config) {
@@ -781,6 +788,26 @@ async function testAzure(config) {
   }
 }
 
+function isLocalBridgeUrl(urlString) {
+  try {
+    const hostname = new URL(urlString).hostname.toLowerCase();
+    return hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '::1' || hostname === '[::1]';
+  } catch {
+    return false;
+  }
+}
+
+function compareBridgeSemver(a, b) {
+  const pa = String(a || '').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || '').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i += 1) {
+    const diff = (pa[i] || 0) - (pb[i] || 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
 async function testOpenAiCompatible(config) {
   const payload = {
     model: config.model,
@@ -800,12 +827,13 @@ async function testOpenAiCompatible(config) {
     headers.Authorization = `Bearer ${config.key}`;
   }
 
-  const data = await proxyFetchJson({
+  const result = await proxyFetchJson({
     url: config.url,
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
-  });
+  }, { withMeta: true });
+  const data = result?.data;
 
   const choice = data?.choices?.[0] || {};
   const content = choice?.message?.content ?? choice?.text;
@@ -816,6 +844,11 @@ async function testOpenAiCompatible(config) {
   if (!text) {
     throw new Error('OpenAI 兼容接口未返回有效内容。');
   }
+
+  return {
+    bridgeVersion: result?.bridgeVersion || '',
+    bridgeDate: result?.bridgeDate || '',
+  };
 }
 
 async function testQwenMt(config) {
@@ -874,9 +907,20 @@ async function testProviderConnection(values) {
     case 'minimax':
     case 'kimi':
     case 'zhipu':
-    case 'volcengine':
-      await testOpenAiCompatible(config);
+    case 'volcengine': {
+      const meta = await testOpenAiCompatible(config);
+      if (config.provider === 'index_translate' && isLocalBridgeUrl(config.url)) {
+        if (!meta.bridgeVersion) {
+          return `哔哩哔哩翻译连通性正常。提示：未检测到本地桥接版本号，如仍在使用旧版托盘代理（v1.0.0），建议升级至 v${LATEST_BRIDGE_VERSION}（${LATEST_BRIDGE_DATE} 更新）。`;
+        }
+        if (compareBridgeSemver(meta.bridgeVersion, LATEST_BRIDGE_VERSION) < 0) {
+          return `哔哩哔哩翻译连通性正常，但当前本地桥接为旧版 v${meta.bridgeVersion}，请退出旧版并升级至 v${LATEST_BRIDGE_VERSION}（${LATEST_BRIDGE_DATE} 更新）。`;
+        }
+        const dateSuffix = meta.bridgeDate ? ` · ${meta.bridgeDate}` : '';
+        return `哔哩哔哩翻译连通性正常（本地桥接 v${meta.bridgeVersion}${dateSuffix}）。`;
+      }
       return `${getAiProviderLabel(config.provider)}连通性正常。`;
+    }
     default:
       throw new Error(`未知 provider: ${config.provider}`);
   }

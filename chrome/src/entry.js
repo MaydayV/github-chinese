@@ -65,12 +65,12 @@
                 if (typeof resetTldrRuntimeForNavigation === 'function') {
                     resetTldrRuntimeForNavigation();
                 }
-            }
-            if (typeof readmeRuntime === 'object') {
-                readmeRuntime.runEpoch = (readmeRuntime.runEpoch || 0) + 1;
-            }
-            if (typeof issuePrRuntime === 'object') {
-                issuePrRuntime.runEpoch = (issuePrRuntime.runEpoch || 0) + 1;
+                if (typeof readmeRuntime === 'object') {
+                    readmeRuntime.runEpoch = (readmeRuntime.runEpoch || 0) + 1;
+                }
+                if (typeof issuePrRuntime === 'object') {
+                    issuePrRuntime.runEpoch = (issuePrRuntime.runEpoch || 0) + 1;
+                }
             }
             if (!FeatureSet.enable_extension) {
                 if (typeof restoreAllExtensionFeatures === 'function') {

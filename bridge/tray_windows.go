@@ -11,6 +11,7 @@ import (
 	_ "image/png"
 	"os"
 	"runtime"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -27,6 +28,8 @@ const (
 	wmContextMenu     = 0x007B
 	wmApp             = 0x8000
 	msgTrayCallback   = wmApp + 1
+	msgServerDied     = wmApp + 2
+	msgShutdownDone   = wmApp + 3
 
 	nimAdd    = 0x00000000
 	nimDelete = 0x00000002
@@ -210,12 +213,16 @@ func utf16Ptr(s string) *uint16 {
 }
 
 func showMessageBox(title, message string, flags uintptr) {
+	msgPtr := utf16Ptr(message)
+	titlePtr := utf16Ptr(title)
 	_, _, _ = procMessageBoxW.Call(
 		0,
-		uintptr(unsafe.Pointer(utf16Ptr(message))),
-		uintptr(unsafe.Pointer(utf16Ptr(title))),
+		uintptr(unsafe.Pointer(msgPtr)),
+		uintptr(unsafe.Pointer(titlePtr)),
 		flags,
 	)
+	runtime.KeepAlive(msgPtr)
+	runtime.KeepAlive(titlePtr)
 }
 
 func createHIconFromPNG(pngBytes []byte) uintptr {
@@ -249,6 +256,8 @@ func createHIconFromPNG(pngBytes []byte) uintptr {
 		0,
 		0,
 	)
+	runtime.KeepAlive(&bmi)
+	runtime.KeepAlive(&ppvBits)
 	if hColor == 0 || ppvBits == nil {
 		return 0
 	}
@@ -284,6 +293,7 @@ func createHIconFromPNG(pngBytes []byte) uintptr {
 		hbmColor: hColor,
 	}
 	hIcon, _, _ := procCreateIconIndirect.Call(uintptr(unsafe.Pointer(&ii)))
+	runtime.KeepAlive(&ii)
 	return hIcon
 }
 
@@ -320,23 +330,29 @@ func copyClipboardText(hwnd uintptr, text string) {
 }
 
 type winTrayState struct {
-	cfg                ProxyConfig
-	apiURL             string
-	server             *ProxyServer
-	hwnd               uintptr
-	hIcon              uintptr
-	msgTaskbarCreated  uint32
-	nid                notifyIconData
+	cfg               ProxyConfig
+	apiURL            string
+	mu                sync.Mutex
+	server            *ProxyServer
+	shuttingDown      bool
+	shutdownOnce      sync.Once
+	serverErrMsg      string
+	hwnd              uintptr
+	hIcon             uintptr
+	msgTaskbarCreated uint32
+	nid               notifyIconData
 }
 
 var activeWinTray *winTrayState
 
 func (s *winTrayState) addTrayIcon() {
 	_, _, _ = procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&s.nid)))
+	runtime.KeepAlive(s)
 }
 
 func (s *winTrayState) removeTrayIcon() {
 	_, _, _ = procShellNotifyIconW.Call(nimDelete, uintptr(unsafe.Pointer(&s.nid)))
+	runtime.KeepAlive(s)
 }
 
 func (s *winTrayState) showContextMenu() {
@@ -346,16 +362,21 @@ func (s *winTrayState) showContextMenu() {
 	}
 	defer procDestroyMenu.Call(hMenu)
 
-	statusText := fmt.Sprintf("Index-Translate 运行中 (%s:%d)", displayHost(s.cfg.Host), s.cfg.Port)
-	copyText := fmt.Sprintf("复制接口地址 (%s)", s.apiURL)
+	statusPtr := utf16Ptr(fmt.Sprintf("Index-Translate v%s 运行中 (%s:%d)", bridgeVersion, displayHost(s.cfg.Host), s.cfg.Port))
+	copyPtr := utf16Ptr(fmt.Sprintf("复制接口地址 (%s)", s.apiURL))
+	exitPtr := utf16Ptr("退出")
 
-	_, _, _ = procAppendMenuW.Call(hMenu, mfString|mfGrayed, 0, uintptr(unsafe.Pointer(utf16Ptr(statusText))))
-	_, _, _ = procAppendMenuW.Call(hMenu, mfString, cmdCopyURL, uintptr(unsafe.Pointer(utf16Ptr(copyText))))
+	_, _, _ = procAppendMenuW.Call(hMenu, mfString|mfGrayed, 0, uintptr(unsafe.Pointer(statusPtr)))
+	_, _, _ = procAppendMenuW.Call(hMenu, mfString, cmdCopyURL, uintptr(unsafe.Pointer(copyPtr)))
 	_, _, _ = procAppendMenuW.Call(hMenu, mfSeparator, 0, 0)
-	_, _, _ = procAppendMenuW.Call(hMenu, mfString, cmdExitApp, uintptr(unsafe.Pointer(utf16Ptr("退出"))))
+	_, _, _ = procAppendMenuW.Call(hMenu, mfString, cmdExitApp, uintptr(unsafe.Pointer(exitPtr)))
+	runtime.KeepAlive(statusPtr)
+	runtime.KeepAlive(copyPtr)
+	runtime.KeepAlive(exitPtr)
 
 	var pt point
 	_, _, _ = procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
+	runtime.KeepAlive(&pt)
 	_, _, _ = procSetForegroundWindow.Call(s.hwnd)
 	_, _, _ = procTrackPopupMenu.Call(
 		hMenu,
@@ -370,13 +391,25 @@ func (s *winTrayState) showContextMenu() {
 }
 
 func (s *winTrayState) shutdownServer() {
-	if s.server == nil {
-		return
+	s.shutdownOnce.Do(func() {
+		s.mu.Lock()
+		srv := s.server
+		s.server = nil
+		s.mu.Unlock()
+		if srv == nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = srv.Shutdown(ctx)
+		cancel()
+	})
+}
+
+func (s *winTrayState) destroyIcon() {
+	if s.hIcon != 0 {
+		_, _, _ = procDestroyIcon.Call(s.hIcon)
+		s.hIcon = 0
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	_ = s.server.Shutdown(ctx)
-	cancel()
-	s.server = nil
 }
 
 func winTrayWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
@@ -398,6 +431,35 @@ func winTrayWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintpt
 			case cmdCopyURL:
 				copyClipboardText(hwnd, s.apiURL)
 			case cmdExitApp:
+				s.mu.Lock()
+				alreadyStopping := s.shuttingDown
+				s.shuttingDown = true
+				s.mu.Unlock()
+				if !alreadyStopping {
+					s.removeTrayIcon()
+					go func() {
+						s.shutdownServer()
+						_, _, _ = procPostMessageW.Call(hwnd, msgShutdownDone, 0, 0)
+					}()
+				}
+			}
+			return 0
+		case msgShutdownDone:
+			_, _, _ = procDestroyWindow.Call(hwnd)
+			return 0
+		case msgServerDied:
+			s.mu.Lock()
+			errMsg := s.serverErrMsg
+			alreadyStopping := s.shuttingDown
+			s.shuttingDown = true
+			s.mu.Unlock()
+			if !alreadyStopping {
+				s.removeTrayIcon()
+				s.shutdownServer()
+				if errMsg == "" {
+					errMsg = "监听服务意外退出。"
+				}
+				showMessageBox("本地代理异常停止", errMsg, mbOK|mbIconError)
 				_, _, _ = procDestroyWindow.Call(hwnd)
 			}
 			return 0
@@ -405,18 +467,22 @@ func winTrayWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintpt
 			return 1
 		case wmEndSession:
 			if wParam != 0 {
+				s.mu.Lock()
+				s.shuttingDown = true
+				s.mu.Unlock()
 				s.removeTrayIcon()
 				s.shutdownServer()
+				s.destroyIcon()
 				_, _, _ = procPostQuitMessage.Call(0)
 			}
 			return 0
 		case wmDestroy:
+			s.mu.Lock()
+			s.shuttingDown = true
+			s.mu.Unlock()
 			s.removeTrayIcon()
 			s.shutdownServer()
-			if s.hIcon != 0 {
-				_, _, _ = procDestroyIcon.Call(s.hIcon)
-				s.hIcon = 0
-			}
+			s.destroyIcon()
 			_, _, _ = procPostQuitMessage.Call(0)
 			return 0
 		}
@@ -429,13 +495,15 @@ func runTrayApp(cfg ProxyConfig, apiURL string) {
 	runtime.LockOSThread()
 
 	mutexName := fmt.Sprintf("Local\\GitHubChineseIndexTranslateBridge_%d", cfg.Port)
-	hMutex, _, mutexErr := procCreateMutexW.Call(0, 1, uintptr(unsafe.Pointer(utf16Ptr(mutexName))))
+	mutexPtr := utf16Ptr(mutexName)
+	hMutex, _, mutexErr := procCreateMutexW.Call(0, 1, uintptr(unsafe.Pointer(mutexPtr)))
+	runtime.KeepAlive(mutexPtr)
 	if hMutex != 0 {
 		defer procCloseHandle.Call(hMutex)
 	}
 	if mutexErr == errorAlreadyExists {
 		showMessageBox(
-			"Index-Translate 本地代理已在运行",
+			fmt.Sprintf("Index-Translate 本地代理 v%s 已在运行", bridgeVersion),
 			fmt.Sprintf("本地代理已在后台运行中：\n%s\n\n请查看屏幕右下角系统托盘图标。", apiURL),
 			mbOK|mbIconInfo,
 		)
@@ -446,7 +514,7 @@ func runTrayApp(cfg ProxyConfig, apiURL string) {
 	if err != nil {
 		showMessageBox(
 			"启动本地代理失败",
-			fmt.Sprintf("本地端口 %d 已被占用（可能已运行 call_api.py --serve 或其他程序）：\n%v", cfg.Port, err),
+			fmt.Sprintf("本地端口 %d 已被占用（可能已运行旧版代理、call_api.py --serve 或其他程序）：\n%v", cfg.Port, err),
 			mbOK|mbIconError,
 		)
 		os.Exit(1)
@@ -468,16 +536,31 @@ func runTrayApp(cfg ProxyConfig, apiURL string) {
 		hIconSm:       hIcon,
 		lpszClassName: className,
 	}
-	_, _, _ = procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wcx)))
+	atom, _, _ := procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wcx)))
+	runtime.KeepAlive(&wcx)
+	runtime.KeepAlive(className)
+	if atom == 0 {
+		if customIcon && hIcon != 0 {
+			_, _, _ = procDestroyIcon.Call(hIcon)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = srv.Shutdown(ctx)
+		cancel()
+		showMessageBox("启动失败", "注册系统托盘窗口类失败。", mbOK|mbIconError)
+		os.Exit(1)
+	}
 
+	winTitlePtr := utf16Ptr("Index-Translate 本地代理")
 	hwnd, _, _ := procCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(className)),
-		uintptr(unsafe.Pointer(utf16Ptr("Index-Translate 本地代理"))),
+		uintptr(unsafe.Pointer(winTitlePtr)),
 		0,
 		0, 0, 0, 0,
 		0, 0, hInst, 0,
 	)
+	runtime.KeepAlive(className)
+	runtime.KeepAlive(winTitlePtr)
 	if hwnd == 0 {
 		if customIcon && hIcon != 0 {
 			_, _, _ = procDestroyIcon.Call(hIcon)
@@ -489,7 +572,9 @@ func runTrayApp(cfg ProxyConfig, apiURL string) {
 		os.Exit(1)
 	}
 
-	taskbarMsg, _, _ := procRegisterWindowMessageW.Call(uintptr(unsafe.Pointer(utf16Ptr("TaskbarCreated"))))
+	taskbarPtr := utf16Ptr("TaskbarCreated")
+	taskbarMsg, _, _ := procRegisterWindowMessageW.Call(uintptr(unsafe.Pointer(taskbarPtr)))
+	runtime.KeepAlive(taskbarPtr)
 
 	state := &winTrayState{
 		cfg:               cfg,
@@ -509,7 +594,7 @@ func runTrayApp(cfg ProxyConfig, apiURL string) {
 		uCallbackMessage: msgTrayCallback,
 		hIcon:            hIcon,
 	}
-	tipText := fmt.Sprintf("Index-Translate 本地代理 (%s)", apiURL)
+	tipText := fmt.Sprintf("Index-Translate 本地代理 v%s (%s)", bridgeVersion, apiURL)
 	if tipSlice, err := syscall.UTF16FromString(tipText); err == nil {
 		copy(state.nid.szTip[:len(state.nid.szTip)-1], tipSlice)
 	}
@@ -517,14 +602,28 @@ func runTrayApp(cfg ProxyConfig, apiURL string) {
 	activeWinTray = state
 	state.addTrayIcon()
 
+	go func() {
+		serveErr, ok := <-srv.Done()
+		if !ok || serveErr == nil {
+			return
+		}
+		state.mu.Lock()
+		state.serverErrMsg = fmt.Sprintf("监听服务意外退出：%v", serveErr)
+		state.mu.Unlock()
+		_, _, _ = procPostMessageW.Call(hwnd, msgServerDied, 0, 0)
+	}()
+
 	var m msg
 	for {
 		r, _, _ := procGetMessageW.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)
+		runtime.KeepAlive(&m)
 		if int32(r) <= 0 {
 			break
 		}
 		_, _, _ = procTranslateMessage.Call(uintptr(unsafe.Pointer(&m)))
+		runtime.KeepAlive(&m)
 		_, _, _ = procDispatchMessageW.Call(uintptr(unsafe.Pointer(&m)))
+		runtime.KeepAlive(&m)
 	}
 	activeWinTray = nil
 }

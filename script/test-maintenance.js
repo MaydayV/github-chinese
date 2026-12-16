@@ -43,8 +43,18 @@ assert.equal(T.normalize('  Hello\u00a0\n\t world  '), 'Hello world');
 assert.equal(T.collectable('No projects were found'), true);
 assert.equal(T.collectable('  No projects\n\t were found  '), true);
 assert.equal(T.collectable('Bad\x00control text'), false);
-for (const text of ['https://example.com/private', 'Email user@example.com', 'Secret sk-abcdefghijklmnopqrstuv', 'Commit aabbccddeeff0011223344', '中文说明 text content']) assert.equal(T.collectable(text), false, text);
-assert.equal(T.collectable('Billing address details', '/settings/billing'), false);
+for (const text of ['https://example.com/private', 'Email user@example.com', 'Secret sk-abcdefghijklmnopqrstuv', 'Secret AIzaSyA1234567890abcdefghij', 'Commit aabbccddeeff0011223344', '中文说明 text content', '/path/to/private/file']) assert.equal(T.collectable(text), false, text);
+assert.equal(T.collectable('Billing address details', '/settings/billing'), true);
+assert.equal(T.collectable('Personal MCP server secrets', '/settings/copilot/agent-secrets'), true);
+assert.equal(T.collectable('Cloud', '/settings/copilot/agent-secrets'), false, '单词默认不进入普通文案抓取');
+assert.equal(T.collectable('Cloud', '/settings/copilot/agent-secrets', { singleWord: true }), true, '单词标签/标题模式应允许收集 Cloud');
+assert.equal(T.collectable('Compliance', '/organizations/acme/settings/profile', { singleWord: true }), true);
+assert.equal(T.collectable('v3.1.7', '/owner/repo', { singleWord: true }), false);
+assert.equal(T.collectable('camelCaseId', '/owner/repo', { singleWord: true }), false);
+assert.equal(T.collectable('Import/Export', '/organizations/acme/settings/profile'), true, '单个斜杠界面标签应允许抓取');
+assert.equal(T.collectable('acme/repo', '/owner/repo'), false, '小写 owner/repo 不应被单斜杠规则误抓');
+assert.equal(T.collectable('/organizations/<org>/settings/new_tab', '/organizations/acme/settings/new_tab', { route: true }), true);
+assert.equal(T.collectable('/owner/repo?token=secret', '/owner/repo', { route: true }), false);
 const defaults = { enabled: false, api_key: '', readme_enable_token_record: false, model: '' };
 const input = { enabled: true, api_key: 'test-sensitive-value', readme_enable_token_record: true, model: 'test', unknown: 'ignore' };
 assert.equal(T.settings(input, defaults).api_key, undefined);
@@ -132,9 +142,68 @@ assert.equal(restored.data.entries.length, 2);
     /控制字符/,
     'validateData 应在规范化前拒绝换行和控制字符',
   );
-  for (const sensitivePath of ['/orgs/acme/people', '/login/oauth', '/enterprises/foo', '/settings/two-factor']) {
+  for (const sensitivePath of ['/orgs/acme/people', '/login', '/login/oauth', '/sessions', '/password_reset', '/enterprises/foo', '/settings/two-factor', '/settings/credentials', '/settings/billing/payment']) {
     assert.equal(T.collectable('Normal interface text', sensitivePath), false, `敏感路径 ${sensitivePath} 不得采集`);
   }
+
+  // sanitizeUnmappedRoutePath / recordUnmappedRoute 与结构元素 / Portal 采集验证
+  const sanitizedOrgRoute = missRuntime.sanitizeUnmappedRoutePath('/organizations/SUNTEK-Official/settings/new_tab/12345');
+  assert.equal(sanitizedOrgRoute, '/organizations/<org>/settings/new_tab/<id>', '未映射组织路由必须脱敏组织名与数字 ID');
+  missRuntime.document.head = { querySelector: (sel) => (sel.includes('repository_nwo') ? { content: 'SUNTEK-Official/secret-repo' } : null) };
+  assert.equal(
+    missRuntime.sanitizeUnmappedRoutePath('/SUNTEK-Official/secret-repo/new-tab/0123456789abcdef'),
+    '/<owner>/<repo>/new-tab/<hash>',
+    '未映射仓库路由必须脱敏 owner/repo 与十六进制哈希',
+  );
+  missRuntime.recordUnmappedRoute('/organizations/SUNTEK-Official/settings/new_tab/12345');
+  const routeReport = JSON.parse(JSON.stringify(sent.at(-1).rows));
+  assert.deepEqual(routeReport, [{ page: '_unmapped_route', text: '/organizations/<org>/settings/new_tab/<id>', kind: 'route', count: 1 }]);
+
+  // transElement 采集 h2 / nav a / .Blankslate-Description 等结构文案并跳过 code / .markdown-body / 用户标识
+  const uiSent = [];
+  const uiRuntime = {
+    URL, console,
+    Node: { TEXT_NODE: 3 },
+    pageConfig: { currentPageType: 'settings/copilot', textCache: new Map(), staticDict: {}, regexpRules: [] },
+    window: { location: { hostname: 'github.com', pathname: '/settings/copilot/agent-secrets' }, setTimeout(fn) { fn(); return 1; } },
+    document: { querySelector: () => null },
+    FeatureSet: { enable_extension: true, collect_ui_misses: true },
+    chrome: { runtime: { lastError: null, sendMessage(msg, cb) { uiSent.push(msg); cb(); } } },
+  };
+  vm.createContext(uiRuntime);
+  vm.runInContext(read('chrome/src/core/maintenance-tools.js') + '\n' + read('chrome/src/features/maintenance.js'), uiRuntime);
+  const uiSrc = read('chrome/src/features/ui-localization.js');
+  function extractFn(name) {
+    const start = uiSrc.indexOf(`function ${name}(`); let depth = 0;
+    for (let i = uiSrc.indexOf('{', start); i < uiSrc.length; i++) {
+      if (uiSrc[i] === '{') depth++;
+      if (uiSrc[i] === '}' && --depth === 0) return uiSrc.slice(start, i + 1);
+    }
+    throw new Error(name);
+  }
+  vm.runInContext(['transElement', 'transText', 'fetchTranslatedText'].map(extractFn).join('\n'), uiRuntime);
+  const makeNodeWithAncestors = (data, tags) => ({
+    nodeType: 3,
+    data,
+    parentElement: {
+      closest: (sel) => {
+        const parts = sel.split(',').map((s) => s.trim());
+        return parts.some((p) => tags.includes(p)) ? true : null;
+      },
+    },
+  });
+  uiRuntime.transElement(makeNodeWithAncestors('Cloud', ['nav a']), 'data');
+  uiRuntime.transElement(makeNodeWithAncestors('Personal MCP server secrets', ['h2', '.Subhead-heading']), 'data');
+  uiRuntime.transElement(makeNodeWithAncestors('There are no personal MCP server secrets.', ['.Blankslate-Description']), 'data');
+  uiRuntime.transElement(makeNodeWithAncestors('Copilot secret variable', ['code']), 'data');
+  uiRuntime.transElement(makeNodeWithAncestors('Markdown body sample text', ['.markdown-body']), 'data');
+  uiRuntime.transElement(makeNodeWithAncestors('John Doe', ['h2', '[data-hovercard-type]']), 'data');
+  const recordedTexts = uiSent.flatMap((m) => m.rows.map((r) => `${r.kind || ''}:${r.text}`));
+  assert.deepEqual(recordedTexts, [
+    'label:Cloud',
+    ':Personal MCP server secrets',
+    ':There are no personal MCP server secrets.',
+  ]);
   for (const secretSample of [
     'Use token gho_1234567890abcdef',
     'Slack token xoxb-12345-67890',

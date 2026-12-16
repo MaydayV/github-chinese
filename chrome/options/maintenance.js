@@ -123,7 +123,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }));
   const refreshMisses = async () => {
     const rows = (await chrome.storage.local.get(T.MISS_KEY))[T.MISS_KEY] || [];
-    el('missSummary').textContent = `本地记录 ${rows.length} 条；默认关闭，不记录敏感设置页，不上传。`;
+    el('missSummary').textContent = `本地记录 ${rows.length} 条；默认关闭，不记录登录鉴权页与私有仓库，不上传。`;
     return rows;
   };
   const hideMissExportHint = () => {

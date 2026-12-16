@@ -344,13 +344,23 @@ var GhcnMaintenance = (() => {
             });
         });
     }
-    function collectable(text, pathname = '') {
+    function collectable(text, pathname = '', options = {}) {
         if (typeof text !== 'string' || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(text)) return false;
         const normalized = normalize(text);
-        return normalized.length >= 6 && normalized.length <= 200
-            && !/(?:settings|billing|security|tokens|secrets|credentials|login|sessions?|password_reset|account_verifications|two-factor|oauth|audit-log|enterprises|sso|people|invitations)(?:\/|$)/i.test(pathname)
-            && /[a-z]{2,}\s+[a-z]{2,}/i.test(normalized)
-            && !/(?:https?:|www\.|@|\b(?:sk|ghp|github_pat)[_-]|\bgh[opusr]_[A-Za-z0-9_]+|\bxox[baprs]-[A-Za-z0-9-]+|\bAKIA[0-9A-Z]{16}\b|\bBearer\s+\S+|\beyJ[A-Za-z0-9_-]{10,}|\b[0-9a-f]{16,}\b|[\/\\]|[\u4e00-\u9fff])/i.test(normalized);
+        if (/(?:login|sessions?|password_reset|account_verifications|two-factor|oauth|audit-log|enterprises|sso|people|invitations|credentials|payment)(?:\/|$)/i.test(pathname)) {
+            return false;
+        }
+        if (options?.route === true) {
+            return /^\/[a-z0-9/_<>-]{1,120}$/i.test(normalized);
+        }
+        const singleWord = Boolean(options?.singleWord);
+        const minLen = singleWord ? 3 : 4;
+        if (normalized.length < minLen || normalized.length > 260) return false;
+        const shapeOk = /[a-z]{2,}\s+[a-z]{2,}/i.test(normalized)
+            || /^[A-Z][a-z]{1,20}\/[A-Z][a-z]{1,20}$/.test(normalized)
+            || (singleWord && /^[A-Z][a-z]{2,24}$/.test(normalized));
+        return shapeOk
+            && !/(?:https?:|www\.|@|\b(?:sk|ghp|github_pat)[_-]|\bgh[opusr]_[A-Za-z0-9_]+|\bxox[baprs]-[A-Za-z0-9-]+|\bAKIA[0-9A-Z]{16}\b|\bBearer\s+\S+|\beyJ[A-Za-z0-9_-]{10,}|\bAIza[0-9A-Za-z_-]{20,}|-----BEGIN|\b[0-9a-f]{16,}\b|(?:\/\/|^\/|\/.*\/)|\\|[\u4e00-\u9fff])/i.test(normalized);
     }
     function settings(input, defaults, allowSecrets = false) {
         if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('无效的设置配置。');
@@ -450,23 +460,72 @@ var GhcnMaintenance = (() => {
         }
     }
 
-    function recordUiMiss(rawText) {
+    const recordedUnmappedRoutes = new Set();
+
+    function sanitizeUnmappedRoutePath(pathname) {
+        const raw = String(pathname || '').split('?')[0].split('#')[0];
+        const parts = raw.split('/').filter(Boolean);
+        if (!parts.length) return '';
+
+        const repoNwo = typeof document !== 'undefined'
+            ? (document.head?.querySelector?.('meta[name="octolytics-dimension-repository_nwo"]')?.content?.trim() || '')
+            : '';
+        if ((parts[0] === 'organizations' || parts[0] === 'orgs' || parts[0] === 'users') && parts.length >= 2) {
+            parts[1] = parts[0] === 'users' ? '<user>' : '<org>';
+        } else if (repoNwo && parts.length >= 2 && `${parts[0]}/${parts[1]}`.toLowerCase() === repoNwo.toLowerCase()) {
+            parts[0] = '<owner>';
+            parts[1] = '<repo>';
+        }
+
+        const sanitized = '/' + parts.map((seg, index) => {
+            if (seg === '<org>' || seg === '<user>' || seg === '<owner>' || seg === '<repo>') return seg;
+            if (/^\d+$/.test(seg)) return '<id>';
+            if (index >= 2 && /^[0-9a-f]{7,}$/i.test(seg)) return '<hash>';
+            return seg;
+        }).join('/');
+
+        return /^\/[a-z0-9/_<>-]{1,120}$/i.test(sanitized) ? sanitized : '';
+    }
+
+    function recordUnmappedRoute(pathname) {
+        if (!FeatureSet.collect_ui_misses || !FeatureSet.enable_extension) return;
         const publicMeta = typeof document !== 'undefined'
             ? document.querySelector?.('meta[name="octolytics-dimension-repository_public"]')
             : null;
         if (publicMeta && publicMeta.getAttribute('content') !== 'true') return;
+        const sanitized = sanitizeUnmappedRoutePath(pathname);
+        if (!sanitized || recordedUnmappedRoutes.has(sanitized)) return;
+        recordedUnmappedRoutes.add(sanitized);
+        recordUiMiss(sanitized, { page: '_unmapped_route', kind: 'route' });
+    }
+
+    function recordUiMiss(rawText, options = {}) {
+        const publicMeta = typeof document !== 'undefined'
+            ? document.querySelector?.('meta[name="octolytics-dimension-repository_public"]')
+            : null;
+        if (publicMeta && publicMeta.getAttribute('content') !== 'true') return;
+        const kind = (options?.kind === 'label' || options?.kind === 'title' || options?.kind === 'route')
+            ? options.kind
+            : '';
+        const page = options?.page || pageConfig.currentPageType;
+        if (!page) return;
         const text = GhcnMaintenance.normalize(rawText);
         if (!FeatureSet.collect_ui_misses || !FeatureSet.enable_extension
-            || !GhcnMaintenance.collectable(text, window.location.pathname) || uiMisses.size >= 200) return;
-        const page = pageConfig.currentPageType;
-        if (!page) return;
+            || !GhcnMaintenance.collectable(text, window.location.pathname, {
+                singleWord: kind === 'label' || kind === 'title',
+                route: kind === 'route',
+            })
+            || uiMisses.size >= 200) return;
         const key = page + '\n' + text;
-        const row = uiMisses.get(key) || { page, text, count: 0 };
+        const row = uiMisses.get(key) || (kind ? { page, text, kind, count: 0 } : { page, text, count: 0 });
+        if (kind && !row.kind) row.kind = kind;
         row.count++;
         uiMisses.set(key, row);
         uiMissCapturedAt = Date.now();
         if (uiMissTimer) return;
-        uiMissTimer = window.setTimeout(() => {
+        let flushed = false;
+        const timerId = window.setTimeout(() => {
+            flushed = true;
             uiMissTimer = 0;
             const rows = [...uiMisses.values()];
             const capturedAt = uiMissCapturedAt || Date.now();
@@ -480,6 +539,7 @@ var GhcnMaintenance = (() => {
                 console.info('[词库维护] 日志未保存，请刷新页面。');
             }
         }, 2000);
+        uiMissTimer = flushed ? 0 : timerId;
     }
 
     const chineseReadme = { state: null, pending: null, cache: new Map(), failures: new Map(), bypass: new WeakMap() };
@@ -1060,6 +1120,19 @@ var GhcnMaintenance = (() => {
         return `${String(repoInfo.owner).toLowerCase()}/${String(repoInfo.repo).toLowerCase()}|${sourceHash}|${signature}`;
     }
 
+    const README_HASH_STRIP_SELECTOR = [
+        'button',
+        'clipboard-copy',
+        '.zeroclipboard-container',
+        '[class*="CopyToClipboard"]',
+        '[role="tooltip"]',
+        'script',
+        'style',
+        'svg',
+        '[aria-hidden="true"]',
+        '.sr-only',
+    ].join(', ');
+
     function getStableReadmeTextHash(html) {
         const container = typeof parseInertHtmlBody === 'function'
             ? parseInertHtmlBody(html)
@@ -1068,6 +1141,9 @@ var GhcnMaintenance = (() => {
                 div.innerHTML = String(html || '');
                 return div;
             })();
+        if (typeof container.querySelectorAll === 'function') {
+            container.querySelectorAll(README_HASH_STRIP_SELECTOR).forEach((el) => el.remove?.());
+        }
         return createHash(normalizeText(container.textContent || ''));
     }
 
@@ -1394,6 +1470,8 @@ var GhcnMaintenance = (() => {
         if (isMostlyCjkText(text)) return true;
         if (/^[0-9\s.,:;()\[\]{}+\-/*#@_`~!$%^&|<>="'\\]+$/.test(text)) return true;
         if (!/[A-Za-z]/.test(text)) return true;
+        // 孤立单字母碎片（如标签被代码节点切碎后的 "o" / ": o"）脱离上下文无从翻译
+        if (/^[\s.,:;()\[\]{}+\-/*·•—–|"'<>]*[A-Za-z][\s.,:;()\[\]{}+\-/*·•—–|"'<>]*$/.test(text)) return true;
         if (/[\u3400-\u9FFF]/.test(text) && !/[A-Za-z]{2,}/.test(text)) return true;
         return false;
     }
@@ -1432,6 +1510,17 @@ var GhcnMaintenance = (() => {
         // 版本号、文件名和纯标识符通常不需要翻译；它们保持原文时不应把整篇 README 判为部分完成。
         if (/^[a-z]+\s+(?:version\s+)?v?\d+(?:\.\d+)+(?:[+._-][A-Za-z0-9]+)?[.!]?$/i.test(input)) {
             return true;
+        }
+        // Key=Value 技术属性头片段（如 "Cookie SameSite=Strict, HttpOnly"）无需翻译
+        if (/\b[A-Za-z][A-Za-z0-9_-]*=[A-Za-z0-9._:/+-]+\b/.test(input)) {
+            const techTokens = input.split(/\s+/).filter(Boolean);
+            if (techTokens.length <= 6 && techTokens.every((token) => {
+                const cleaned = token.replace(/^[(["']+|[,;.)\]"']+$/g, '');
+                return /^[A-Za-z][A-Za-z0-9_-]*=[A-Za-z0-9._:/+-]+$/.test(cleaned)
+                    || /^[A-Z][A-Za-z0-9._:/+-]*$/.test(cleaned);
+            })) {
+                return true;
+            }
         }
         return false;
     }
@@ -1478,7 +1567,7 @@ var GhcnMaintenance = (() => {
         const isHeading = Boolean(element?.closest('h1, h2, h3, h4, h5, h6'));
         const isTableLink = isLink && Boolean(element?.closest('table'));
         const isTableDataCell = Boolean(element?.closest('td'));
-        const titleCaseWords = words.filter((word) => /^[A-Z][A-Za-z0-9]*$/.test(word));
+        const titleCaseWords = words.filter((word) => /^\p{Lu}[\p{L}0-9]*$/u.test(word));
 
         // 普通句子不能因为首字母大写就被误判为产品名；这些词出现时仍需正常翻译。
         const sentenceWords = new Set([
@@ -1519,8 +1608,14 @@ var GhcnMaintenance = (() => {
             return true;
         }
 
+        if (/^\([A-Z0-9][A-Z0-9._+-]{1,16}\)(?:\s*[·•])?$/.test(input) && !/^\(FAQ\)/i.test(input)) {
+            return true;
+        }
+
         if (words.length === 1) {
             if (/^(?:https?:\/\/|www\.|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/i.test(input)) return true;
+            if (/^@[A-Za-z0-9][A-Za-z0-9._-]{0,38}$/.test(input)) return true;
+            if (/^[A-Za-z0-9.-]+\.[A-Za-z]{2,}\/[A-Za-z0-9_./@~-]+$/i.test(input)) return true;
             if (/^(?:[A-Za-z0-9_.-]+\/[A-Za-z0-9_./-]+|[A-Za-z0-9_-]+\.(?:md|markdown|rst|txt|json|ya?ml|toml|xml|html?|css|scss|js|mjs|cjs|ts|tsx|jsx|py|go|rs|java|kt|kts|c|cc|cpp|h|hpp|cs|rb|php|sh|bash|zsh|ps1|bat|cmd|exe|apk|aar|jar|zip|tar|gz|tgz|dmg|pkg|deb|rpm|appimage|iso|bin|so|dll|dylib|png|jpe?g|gif|svg|webp|ico|pdf|lock|env|ini|cfg|conf|gradle))$/i.test(input)) {
                 return true;
             }
@@ -1550,6 +1645,7 @@ var GhcnMaintenance = (() => {
             return false;
         }
 
+        if (isTableLink && Boolean(element?.closest('sub')) && words.length <= 4) return true;
         if (isTableLink && titleCaseWords.length === words.length && words.length <= 2) return true;
         if (isTableDataCell && titleCaseWords.length === words.length && words.length <= 2) return true;
 
@@ -1855,6 +1951,9 @@ var GhcnMaintenance = (() => {
         const newType = detectPageType();
         if (!newType) {
             pageConfig = {};
+            if (FeatureSet.enable_extension && window.location?.hostname === 'github.com' && typeof recordUnmappedRoute === 'function') {
+                recordUnmappedRoute(window.location.pathname);
+            }
             return;
         }
         const typeChanged = newType !== pageConfig.currentPageType;
@@ -1880,16 +1979,16 @@ var GhcnMaintenance = (() => {
             if (typeof resetTldrRuntimeForNavigation === 'function') {
                 resetTldrRuntimeForNavigation();
             }
+            readmeRuntime.runEpoch = (readmeRuntime.runEpoch || 0) + 1;
+            if (typeof issuePrRuntime === 'object') {
+                issuePrRuntime.runEpoch = (issuePrRuntime.runEpoch || 0) + 1;
+            }
         }
         if (!FeatureSet.enable_extension || !document.body) {
             restoreAllExtensionFeatures();
             return;
         }
 
-        readmeRuntime.runEpoch = (readmeRuntime.runEpoch || 0) + 1;
-        if (typeof issuePrRuntime === 'object') {
-            issuePrRuntime.runEpoch = (issuePrRuntime.runEpoch || 0) + 1;
-        }
         updatePageConfig(trigger, true);
         refreshPageObserver();
         scheduleTurboPageTranslation();
@@ -2039,6 +2138,9 @@ var GhcnMaintenance = (() => {
             'details-menu',
             '.Popover',
             '.dropdown-menu',
+            'nav.UnderlineNav',
+            '.AppHeader-localBar',
+            '[data-testid="repository-navigation"]',
         ].join(', ');
         const SEARCH_QUERY_SELECTOR = [
             '#search-suggestions-dialog',
@@ -2251,7 +2353,7 @@ var GhcnMaintenance = (() => {
             // 处理不同标签的元素属性翻译
             switch (node.tagName) {
                 case 'RELATIVE-TIME': // 翻译时间元素
-                    transTimeElement(node.shadowRoot);
+                    transTimeElement(node.shadowRoot || node);
                     return;
 
                 case 'INPUT':
@@ -2622,6 +2724,16 @@ var GhcnMaintenance = (() => {
                 if (next !== node.data) {
                     if (isCustomGlobalNavEntry(normalized)) rememberCustomGlobalNavWrite(node, 'data', next);
                     node.data = next;
+                }
+            } else if (normalized && typeof recordUiMiss === 'function') {
+                const parent = node.parentElement;
+                if (parent?.closest?.('#__primerPortalRoot__')
+                    && !parent.closest?.(`${unsafeTextSelector}, ${quickSearchSurfaceSelector}, [role="listbox"], [role="option"], [data-hovercard-type], .user-mention`)) {
+                    if (parent.closest?.('button, [role="button"], [role="menuitem"], [role="tab"], label, a')) {
+                        recordUiMiss(normalized, { kind: 'label' });
+                    } else if (parent.closest?.('h1, h2, h3, h4, p, span')) {
+                        recordUiMiss(normalized);
+                    }
                 }
             }
         }
@@ -3051,7 +3163,112 @@ var GhcnMaintenance = (() => {
         }
         if (translatedText) {
             document.title = translatedText;
+        } else if (text && typeof recordUiMiss === 'function') {
+            const cleanTitle = text.replace(/\s*·\s*GitHub\s*$/, '').trim();
+            const repoNwo = document.head?.querySelector?.('meta[name="octolytics-dimension-repository_nwo"]')?.content?.trim() || '';
+            if (cleanTitle && !cleanTitle.includes('/') && (!repoNwo || !cleanTitle.includes(repoNwo))) {
+                recordUiMiss(cleanTitle, { kind: 'title' });
+            }
         }
+    }
+
+    const TIME_MONTH_MAP = {
+        jan: 1, january: 1,
+        feb: 2, february: 2,
+        mar: 3, march: 3,
+        apr: 4, april: 4,
+        may: 5,
+        jun: 6, june: 6,
+        jul: 7, july: 7,
+        aug: 8, august: 8,
+        sep: 9, sept: 9, september: 9,
+        oct: 10, october: 10,
+        nov: 11, november: 11,
+        dec: 12, december: 12,
+    };
+    const TIME_MONTH_PATTERN = '(january|jan|february|feb|march|mar|april|apr|may|june|jun|july|jul|august|aug|september|sept|sep|october|oct|november|nov|december|dec)\\.?';
+    const TIME_RELATIVE_UNITS = {
+        second: '秒',
+        minute: '分钟',
+        hour: '小时',
+        day: '天',
+        week: '周',
+        month: '个月',
+        year: '年',
+    };
+    const TIME_EXACT_PHRASES = {
+        'just now': '刚刚',
+        now: '刚刚',
+        yesterday: '昨天',
+        tomorrow: '明天',
+        'last week': '上周',
+        'last month': '上个月',
+        'last year': '去年',
+        'next week': '下周',
+        'next month': '下个月',
+        'next year': '明年',
+    };
+
+    /**
+     * 把英文时间文本换成中文语序（严格整段匹配，避免误改用户名、版本号与提交哈希）。
+     * @param {string} text - 时间元素原始文本。
+     * @returns {string} 转换后的时间文本。
+     */
+    function transTimeText(text) {
+        const stripped = text.replace(/\bon\s+/gi, (match, offset) => offset === 0 ? ' ' : '');
+        const trimmed = stripped.trim();
+        if (!trimmed) return stripped;
+
+        // `Jan 5, 2026` / `January 5, 2026` / `Jan 5 2026`
+        let match = trimmed.match(new RegExp(`^${TIME_MONTH_PATTERN}\\s+(\\d{1,2}),?\\s+(\\d{4})$`, 'i'));
+        if (match) {
+            const month = TIME_MONTH_MAP[match[1].replace(/\.$/, '').toLowerCase()];
+            const day = Number(match[2]);
+            if (month && day >= 1 && day <= 31) return `${match[3]}年${month}月${day}日`;
+        }
+
+        // `5 Jan 2026` / `5 Jan, 2026`
+        match = trimmed.match(new RegExp(`^(\\d{1,2})\\s+${TIME_MONTH_PATTERN},?\\s+(\\d{4})$`, 'i'));
+        if (match) {
+            const day = Number(match[1]);
+            const month = TIME_MONTH_MAP[match[2].replace(/\.$/, '').toLowerCase()];
+            if (month && day >= 1 && day <= 31) return `${match[3]}年${month}月${day}日`;
+        }
+
+        // `Jul 15`（当年日期，无年份）
+        match = trimmed.match(new RegExp(`^${TIME_MONTH_PATTERN}\\s+(\\d{1,2})$`, 'i'));
+        if (match) {
+            const month = TIME_MONTH_MAP[match[1].replace(/\.$/, '').toLowerCase()];
+            const day = Number(match[2]);
+            if (month && day >= 1 && day <= 31) return `${month}月${day}日`;
+        }
+
+        // `15 Jul`（当年日期，无年份）
+        match = trimmed.match(new RegExp(`^(\\d{1,2})\\s+${TIME_MONTH_PATTERN}$`, 'i'));
+        if (match) {
+            const day = Number(match[1]);
+            const month = TIME_MONTH_MAP[match[2].replace(/\.$/, '').toLowerCase()];
+            if (month && day >= 1 && day <= 31) return `${month}月${day}日`;
+        }
+
+        // `2 days ago` / `3 hours ago`
+        match = trimmed.match(/^(\d+)\s+(second|minute|hour|day|week|month|year)s?\s+ago$/i);
+        if (match) {
+            const unit = TIME_RELATIVE_UNITS[match[2].toLowerCase()];
+            if (unit) return `${Number(match[1])}${unit}前`;
+        }
+
+        // `in 5 minutes`
+        match = trimmed.match(/^in\s+(\d+)\s+(second|minute|hour|day|week|month|year)s?$/i);
+        if (match) {
+            const unit = TIME_RELATIVE_UNITS[match[2].toLowerCase()];
+            if (unit) return `${Number(match[1])}${unit}后`;
+        }
+
+        const exactPhrase = TIME_EXACT_PHRASES[trimmed.toLowerCase()];
+        if (exactPhrase) return exactPhrase;
+
+        return stripped;
     }
 
     /**
@@ -3068,7 +3285,7 @@ var GhcnMaintenance = (() => {
         const text = target.textContent;
         if (!text) return;
 
-        const translatedText = text.replace(/\bon\s+/gi, (match, offset) => offset === 0 ? ' ' : '');
+        const translatedText = transTimeText(text);
         if (translatedText !== text) {
             target.textContent = translatedText;
         }
@@ -3092,8 +3309,16 @@ var GhcnMaintenance = (() => {
             el[field] = translatedText; // 替换翻译后的内容
         } else {
             const element = el.nodeType === Node.TEXT_NODE ? el.parentElement : el;
-            if (element?.closest?.('button, [role="button"], [role="menuitem"], [role="tab"], label')
-                && !element.closest('article, .markdown-body, .comment-body, input, textarea, [contenteditable], [data-hovercard-type], .AppHeader-context, [role="listbox"], [role="option"]')) recordUiMiss(text);
+            const missLabelSelector = 'button, [role="button"], [role="menuitem"], [role="tab"], label, nav a, .ActionListItem-label, [class*="UnderlineItem"]';
+            const missStructuralSelector = 'h1, h2, h3, h4, .Subhead-heading, .Blankslate-Heading, .Blankslate-Description, [class*="Blankslate-Description"], th, p.note, p[class*="description"]';
+            const missExcludeSelector = 'article, .markdown-body, .comment-body, input, textarea, [contenteditable], code, pre, [data-hovercard-type], .user-mention, .AppHeader-context, [role="listbox"], [role="option"], [class*="actorLogin__"], [class*="editorLogin__"], [data-testid="avatar-name"], [data-testid="avatar-link"]';
+            if (element && typeof recordUiMiss === 'function' && !element.closest?.(missExcludeSelector)) {
+                if (element.closest?.(missLabelSelector)) {
+                    recordUiMiss(text, { kind: 'label' });
+                } else if (element.closest?.(missStructuralSelector)) {
+                    recordUiMiss(text);
+                }
+            }
         }
     }
 
@@ -3979,7 +4204,7 @@ var GhcnMaintenance = (() => {
                         } else if (!degraded
                             && (!retryRan || !retryDegraded)
                             && translated === text
-                            && isPlausiblePreservedText(text)) {
+                            && (isPlausiblePreservedText(text) || preferSingleItem)) {
                             addBoundedPreservedCache(cacheKey);
                             translatedMap.set(text, text);
                             preservedItems.push({
@@ -4318,23 +4543,27 @@ var GhcnMaintenance = (() => {
         const expectedHref = window.location.href;
         const runEpoch = readmeRuntime.runEpoch || 0;
         const initialAboutEnabled = Boolean(FeatureSet.enable_readme_translation);
-        const isAboutRunValid = () => (readmeRuntime.runEpoch || 0) === runEpoch
+        const isAboutSessionValid = () => (readmeRuntime.runEpoch || 0) === runEpoch
             && FeatureSet.enable_extension
             && (!initialAboutEnabled || FeatureSet.enable_readme_translation)
-            && window.location.href === expectedHref
-            && aboutElements.some((el) => el.isConnected);
+            && window.location.href === expectedHref;
 
         const repoInfo = getCurrentRepoInfo();
-        const elementsWithTasks = [];
-
-        for (const aboutEl of aboutElements) {
-            const tasks = collectReadmeTextTasks(aboutEl)
-                .filter((task) => !isLikelyOpaqueReadmeLabel(task.normalizedText, task.node))
-                .filter((task) => !isLikelyTechnicalReadmeText(task.normalizedText, task.node));
-            if (tasks.length) {
-                elementsWithTasks.push({ aboutEl, tasks });
+        const collectAboutElementsWithTasks = (elements) => {
+            const collected = [];
+            for (const aboutEl of elements) {
+                if (!aboutEl?.isConnected) continue;
+                const tasks = collectReadmeTextTasks(aboutEl)
+                    .filter((task) => !isLikelyOpaqueReadmeLabel(task.normalizedText, task.node))
+                    .filter((task) => !isLikelyTechnicalReadmeText(task.normalizedText, task.node));
+                if (tasks.length) {
+                    collected.push({ aboutEl, tasks });
+                }
             }
-        }
+            return collected;
+        };
+
+        const elementsWithTasks = collectAboutElementsWithTasks(aboutElements);
 
         if (!elementsWithTasks.length) {
             addReadmeDebugEvent(debugContext, 'about_end', { translatedCount: 0, skipped: 'already_translated' });
@@ -4349,6 +4578,18 @@ var GhcnMaintenance = (() => {
             ? `about:${repoInfo.fullName}|${sourceHash}|${signature}`
             : '';
 
+        // React 水合会替换 SSR About 节点；只要同页同内容且会话未取消，重绑到新节点即可。
+        const resolveLiveAboutElementsWithTasks = () => {
+            const connected = elementsWithTasks.filter(({ aboutEl }) => aboutEl?.isConnected);
+            if (connected.length) return connected;
+            const liveWithTasks = collectAboutElementsWithTasks(getRepoAboutElements());
+            if (!liveWithTasks.length) return [];
+            const liveUniqueTexts = [...new Set(
+                liveWithTasks.flatMap((item) => item.tasks.map((task) => task.normalizedText)),
+            )];
+            return createHash(liveUniqueTexts.join('||')) === sourceHash ? liveWithTasks : [];
+        };
+
         let translatedCount = 0;
         let totalTokens = 0;
 
@@ -4357,14 +4598,16 @@ var GhcnMaintenance = (() => {
                 if (isExtensionContextInvalidatedError(error)) throw error;
                 return null;
             });
-            if (!isAboutRunValid()) return 0;
+            if (!isAboutSessionValid()) return 0;
             if (cached?.translatedHtml) {
                 try {
                     const cachedData = JSON.parse(cached.translatedHtml);
                     if (cachedData?.translations && typeof cachedData.translations === 'object') {
+                        const targetEntries = resolveLiveAboutElementsWithTasks();
+                        if (!targetEntries.length) return 0;
                         hydrateReadmePreservedCache(signature, cached.preservedTexts);
                         const translatedMap = new Map(Object.entries(cachedData.translations));
-                        for (const { aboutEl, tasks } of elementsWithTasks) {
+                        for (const { aboutEl, tasks } of targetEntries) {
                             if (!aboutEl.isConnected) continue;
                             const tasksByText = new Map();
                             tasks.forEach((task) => {
@@ -4400,16 +4643,19 @@ var GhcnMaintenance = (() => {
             }
         }
 
-        if (!isAboutRunValid()) return 0;
+        if (!isAboutSessionValid()) return 0;
         const { translatedMap, totalTokens: tokens } = await translateTextsWithProvider(uniqueTexts, providerConfig, {
             debugContext,
             debugPhase: 'about',
-            shouldCancel: () => !isAboutRunValid(),
+            shouldCancel: () => !isAboutSessionValid(),
         });
         totalTokens = tokens;
-        if (!isAboutRunValid()) return 0;
+        if (!isAboutSessionValid()) return 0;
 
-        for (const { aboutEl, tasks } of elementsWithTasks) {
+        const targetEntries = resolveLiveAboutElementsWithTasks();
+        if (!targetEntries.length) return 0;
+
+        for (const { aboutEl, tasks } of targetEntries) {
             if (!aboutEl.isConnected) continue;
             const tasksByText = new Map();
             tasks.forEach((task) => {
@@ -4423,9 +4669,10 @@ var GhcnMaintenance = (() => {
             aboutEl.setAttribute('data-ghcn-about-translated', 'true');
         }
 
+        const liveTasks = targetEntries.flatMap((item) => item.tasks);
         const preservedAboutTexts = [];
         let unresolvedAboutCount = 0;
-        allTasks.forEach((task) => {
+        liveTasks.forEach((task) => {
             if (!task.node?.isConnected) return;
             const liveText = normalizeText(task.node.data || '');
             if (liveText !== task.normalizedText) return;
@@ -4520,21 +4767,18 @@ var GhcnMaintenance = (() => {
         return block && rootEl.contains(block) ? block : parent;
     }
 
-    function buildProgressiveTaskGroups(readmeEl, tasks, groupSize) {
-        const blockMap = new Map();
-        tasks.forEach((task) => {
-            const block = getTranslationTaskBlock(readmeEl, task, README_CONFIG.BLOCK_SELECTOR);
-            if (!blockMap.has(block)) {
-                blockMap.set(block, []);
-            }
-            blockMap.get(block).push(task);
-        });
-
-        return buildProgressiveGroups([...blockMap.values()], groupSize)
-            .map(group => group.flat());
+    function buildProgressiveTaskGroups(readmeEl, tasks, groupSize, maxGroupItems = Infinity, maxGroupChars = Infinity) {
+        return buildProgressiveTaskGroupsByBlock(
+            readmeEl,
+            tasks,
+            groupSize,
+            README_CONFIG.BLOCK_SELECTOR,
+            maxGroupItems,
+            maxGroupChars,
+        );
     }
 
-    function buildProgressiveTaskGroupsByBlock(rootEl, tasks, groupSize, blockSelector) {
+    function buildProgressiveTaskGroupsByBlock(rootEl, tasks, groupSize, blockSelector, maxGroupItems = Infinity, maxGroupChars = Infinity) {
         const blockMap = new Map();
         tasks.forEach((task) => {
             const block = getTranslationTaskBlock(rootEl, task, blockSelector);
@@ -4544,8 +4788,86 @@ var GhcnMaintenance = (() => {
             blockMap.get(block).push(task);
         });
 
-        return buildProgressiveGroups([...blockMap.values()], groupSize)
-            .map(group => group.flat());
+        const maxBlocks = Math.max(1, Number(groupSize) || 1);
+        const hasItemCap = Number.isFinite(maxGroupItems) && maxGroupItems > 0;
+        const hasCharCap = Number.isFinite(maxGroupChars) && maxGroupChars > 0;
+        if (!hasItemCap && !hasCharCap) {
+            return buildProgressiveGroups([...blockMap.values()], maxBlocks)
+                .map(group => group.flat());
+        }
+
+        const groups = [];
+        let currentGroup = [];
+        let currentBlockCount = 0;
+        let currentTexts = new Set();
+        let currentChars = 0;
+
+        const flushGroup = () => {
+            if (!currentGroup.length) return;
+            groups.push(currentGroup);
+            currentGroup = [];
+            currentBlockCount = 0;
+            currentTexts = new Set();
+            currentChars = 0;
+        };
+
+        for (const blockTasks of blockMap.values()) {
+            const blockUniqueTexts = new Set();
+            let blockChars = 0;
+            for (const task of blockTasks) {
+                if (!blockUniqueTexts.has(task.normalizedText)) {
+                    blockUniqueTexts.add(task.normalizedText);
+                    blockChars += task.normalizedText.length;
+                }
+            }
+
+            const blockFitsSingleGroup = (!hasItemCap || blockUniqueTexts.size <= maxGroupItems)
+                && (!hasCharCap || blockChars <= maxGroupChars);
+
+            if (blockFitsSingleGroup) {
+                let addedUnique = 0;
+                let addedChars = 0;
+                for (const text of blockUniqueTexts) {
+                    if (!currentTexts.has(text)) {
+                        addedUnique += 1;
+                        addedChars += text.length;
+                    }
+                }
+                const exceedsBlocks = currentBlockCount >= maxBlocks;
+                const exceedsItems = hasItemCap && (currentTexts.size + addedUnique > maxGroupItems);
+                const exceedsChars = hasCharCap && (currentChars + addedChars > maxGroupChars);
+                if (currentGroup.length > 0 && (exceedsBlocks || exceedsItems || exceedsChars)) {
+                    flushGroup();
+                }
+                for (const task of blockTasks) {
+                    currentGroup.push(task);
+                    if (!currentTexts.has(task.normalizedText)) {
+                        currentTexts.add(task.normalizedText);
+                        currentChars += task.normalizedText.length;
+                    }
+                }
+                currentBlockCount += 1;
+            } else {
+                flushGroup();
+                for (const task of blockTasks) {
+                    const isNewText = !currentTexts.has(task.normalizedText);
+                    const addChars = isNewText ? task.normalizedText.length : 0;
+                    const exceedsItems = hasItemCap && isNewText && (currentTexts.size + 1 > maxGroupItems);
+                    const exceedsChars = hasCharCap && isNewText && currentGroup.length > 0 && (currentChars + addChars > maxGroupChars);
+                    if (currentGroup.length > 0 && (exceedsItems || exceedsChars)) {
+                        flushGroup();
+                    }
+                    currentGroup.push(task);
+                    if (isNewText) {
+                        currentTexts.add(task.normalizedText);
+                        currentChars += addChars;
+                    }
+                }
+                flushGroup();
+            }
+        }
+        flushGroup();
+        return groups;
     }
 
 
@@ -4986,8 +5308,9 @@ var GhcnMaintenance = (() => {
                         });
                         return;
                     }
-                    if (shouldTranslateReadme && FeatureSet.enable_extension && readmeEl.isConnected
-                        && readmeEl === getReadmeRootElement() && isReadmePage()) await translateReadmeElement(readmeEl, reason, debugContext);
+                    const liveReadmeEl = getReadmeRootElement();
+                    if (shouldTranslateReadme && FeatureSet.enable_extension && liveReadmeEl?.isConnected
+                        && isReadmePage()) await translateReadmeElement(liveReadmeEl, reason, debugContext);
                 })());
             }
 
@@ -5037,14 +5360,17 @@ var GhcnMaintenance = (() => {
         const expectedHref = window.location.href;
         const initialReadmeEnabled = Boolean(FeatureSet.enable_readme_translation);
         const runEpoch = readmeRuntime.runEpoch || 0;
-        const isRunValid = () => (readmeRuntime.runEpoch || 0) === runEpoch
+        let targetInvalidated = false;
+        const isRunSessionValid = () => (readmeRuntime.runEpoch || 0) === runEpoch
             && (typeof isPageExcluded !== 'function' || FeatureSet.enable_extension)
             && (!initialReadmeEnabled || FeatureSet.enable_readme_translation)
-            && readmeEl.isConnected
+            && !targetInvalidated
             && window.location.href === expectedHref;
-        const state = getReadmeElementState(readmeEl);
-        const currentHash = createHash(readmeEl.innerHTML);
-        const currentTextHash = getStableReadmeTextHash(readmeEl.innerHTML);
+        let activeReadmeEl = readmeEl;
+        const appliedTranslations = new Map();
+        const state = getReadmeElementState(activeReadmeEl);
+        const currentHash = createHash(activeReadmeEl.innerHTML);
+        const currentTextHash = getStableReadmeTextHash(activeReadmeEl.innerHTML);
 
         if (state.translatedHash && currentHash !== state.translatedHash) {
             if (state.translatedTextHash && currentTextHash === state.translatedTextHash) {
@@ -5053,13 +5379,13 @@ var GhcnMaintenance = (() => {
                 state.translatedHash = currentHash;
             } else {
                 // README 被重新渲染为新的文本内容时，才重置翻译状态。
-                state.originalHtml = readmeEl.innerHTML;
+                state.originalHtml = activeReadmeEl.innerHTML;
                 state.translatedHash = '';
                 state.translatedTextHash = '';
                 state.translatedSignature = '';
             }
         } else if (!state.originalHtml) {
-            state.originalHtml = readmeEl.innerHTML;
+            state.originalHtml = activeReadmeEl.innerHTML;
         }
 
         const providerConfig = getProviderConfig();
@@ -5073,6 +5399,7 @@ var GhcnMaintenance = (() => {
         // 只根据 README 的可见文本生成内容指纹，忽略 GitHub React 动态属性和节点包装变化。
         // 这样刷新/软导航时可以命中本地仓库缓存，不会因 HTML 外壳变化重复调用接口。
         const sourceHash = getStableReadmeTextHash(state.originalHtml);
+        state.originalTextHash = sourceHash;
         const signature = createHash(`${providerConfig.signature}\n${sourceHash}`);
         addReadmeDebugEvent(debugContext, 'readme_start', {
             reason: reason || 'unknown',
@@ -5086,18 +5413,66 @@ var GhcnMaintenance = (() => {
 
         const sourceBody = typeof parseInertHtmlBody === 'function'
             ? parseInertHtmlBody(state.originalHtml)
-            : readmeEl;
+            : activeReadmeEl;
+        const sourceProseHash = createHash(
+            collectReadmeTextTasks(sourceBody).map((task) => task.normalizedText).join('\n'),
+        );
+        state.originalProseHash = sourceProseHash;
         const sourceText = normalizeText(sourceBody.textContent || '');
         if (shouldSkipReadmeByLanguage(sourceText, providerConfig.targetLang)) {
-            if (readmeEl.innerHTML !== state.originalHtml) {
-                applyReadmeHtml(readmeEl, state.originalHtml);
+            if (activeReadmeEl.innerHTML !== state.originalHtml) {
+                applyReadmeHtml(activeReadmeEl, state.originalHtml);
             }
 
             state.translatedSignature = signature;
-            state.translatedHash = createHash(readmeEl.innerHTML);
-            state.translatedTextHash = getStableReadmeTextHash(readmeEl.innerHTML);
+            state.translatedHash = createHash(activeReadmeEl.innerHTML);
+            state.translatedTextHash = getStableReadmeTextHash(activeReadmeEl.innerHTML);
             return;
         }
+
+        const recordAppliedTranslations = (translatedMap) => {
+            if (!translatedMap) return;
+            for (const [sourceTextKey, translatedValue] of translatedMap.entries()) {
+                const normalized = normalizeTranslationText(translatedValue);
+                if (isUsableTranslation(sourceTextKey, normalized)) {
+                    appliedTranslations.set(sourceTextKey, normalized);
+                }
+            }
+        };
+
+        // 同页 React 水合会销毁 SSR DOM 并挂上内容一致的新节点；校验文本指纹或正文任务指纹一致后重绑并重放已译文本。
+        const resolveLiveReadmeElement = () => {
+            if (activeReadmeEl?.isConnected) return activeReadmeEl;
+            const candidate = typeof getReadmeRootElement === 'function' ? getReadmeRootElement() : null;
+            if (!candidate || !candidate.isConnected) return null;
+            const candidateState = getReadmeElementState(candidate);
+            const candidateTextHash = getStableReadmeTextHash(candidate.innerHTML);
+            let matched = candidateTextHash === sourceHash || candidateState.originalTextHash === sourceHash;
+            if (!matched) {
+                const candidateProseHash = createHash(
+                    collectReadmeTextTasks(candidate).map((task) => task.normalizedText).join('\n'),
+                );
+                matched = candidateProseHash === sourceProseHash || candidateState.originalProseHash === sourceProseHash;
+            }
+            if (!matched) {
+                targetInvalidated = true;
+                return null;
+            }
+            candidateState.originalTextHash = sourceHash;
+            candidateState.originalProseHash = sourceProseHash;
+            if (!candidateState.originalHtml) {
+                candidateState.originalHtml = candidate.innerHTML;
+            }
+            activeReadmeEl = candidate;
+            if (appliedTranslations.size > 0) {
+                const replayTasks = collectReadmeTextTasks(activeReadmeEl)
+                    .filter((task) => appliedTranslations.has(task.normalizedText));
+                if (replayTasks.length) {
+                    applyReadmeTaskTranslations(activeReadmeEl, replayTasks, appliedTranslations);
+                }
+            }
+            return activeReadmeEl;
+        };
 
         const repoCacheKey = buildRepoCacheKey(repoInfo, sourceHash, providerConfig.signature);
         // 兼容 2.5.9 之前按原始 HTML 建立的缓存；命中后会在下方迁移为稳定文本指纹。
@@ -5112,14 +5487,14 @@ var GhcnMaintenance = (() => {
             console.warn('[README翻译] 读取仓库缓存失败:', error);
             return null;
         });
-        if (!isRunValid()) return;
+        if (!isRunSessionValid()) return;
         if (!cacheHit && legacyRepoCacheKey && legacyRepoCacheKey !== repoCacheKey) {
             cacheHit = await getRepoCachedTranslation(legacyRepoCacheKey).catch((error) => {
                 if (isExtensionContextInvalidatedError(error)) throw error;
                 console.warn('[README翻译] 读取旧版仓库缓存失败:', error);
                 return null;
             });
-            if (!isRunValid()) return;
+            if (!isRunSessionValid()) return;
             if (cacheHit) cacheKeyUsed = legacyRepoCacheKey;
         }
 
@@ -5128,16 +5503,19 @@ var GhcnMaintenance = (() => {
             if (containsObjectObjectArtifact(cacheHit.translatedHtml)) {
                 console.warn('[README翻译] 忽略含有 [object Object] 的损坏仓库缓存');
             } else {
-                applyReadmeHtml(readmeEl, cacheHit.translatedHtml);
+                const targetEl = resolveLiveReadmeElement();
+                if (!targetEl) return;
+                const targetState = getReadmeElementState(targetEl);
+                applyReadmeHtml(targetEl, cacheHit.translatedHtml);
                 hydrateReadmePreservedCache(providerConfig.signature, cacheHit.preservedTexts);
                 const cachedRemaining = cacheHit.complete === true
                     ? []
-                    : collectReadmeUntranslatedTasks(readmeEl, state.originalHtml, providerConfig.signature)
+                    : collectReadmeUntranslatedTasks(targetEl, targetState.originalHtml || state.originalHtml, providerConfig.signature)
                         .filter((task) => task.node?.isConnected);
                 if (!cachedRemaining.length) {
-                    state.translatedSignature = signature;
-                    state.translatedHash = createHash(readmeEl.innerHTML);
-                    state.translatedTextHash = getStableReadmeTextHash(readmeEl.innerHTML);
+                    targetState.translatedSignature = signature;
+                    targetState.translatedHash = createHash(targetEl.innerHTML);
+                    targetState.translatedTextHash = getStableReadmeTextHash(targetEl.innerHTML);
 
                     await appendReadmeTranslationRecord({
                         sourceType: 'readme',
@@ -5159,7 +5537,7 @@ var GhcnMaintenance = (() => {
                         complete: true,
                     });
                     if (cacheKeyUsed !== repoCacheKey || cacheHit.complete !== true) {
-                        const preservedTexts = collectReadmePreservedTexts(readmeEl, providerConfig.signature);
+                        const preservedTexts = collectReadmePreservedTexts(targetEl, providerConfig.signature);
                         await upsertRepoCachedTranslation(repoCacheKey, {
                             repo: repoInfo?.fullName || '',
                             sourceHash,
@@ -5190,15 +5568,21 @@ var GhcnMaintenance = (() => {
         let totalTokens = 0;
         let retryMissedCount = 0;
 
-        if (!partialCacheApplied && readmeEl.innerHTML !== state.originalHtml) {
-            applyReadmeHtml(readmeEl, state.originalHtml);
+        const initialEl = resolveLiveReadmeElement();
+        if (!initialEl) return;
+        const initialState = getReadmeElementState(initialEl);
+        if (!partialCacheApplied && initialEl.innerHTML !== initialState.originalHtml) {
+            applyReadmeHtml(initialEl, initialState.originalHtml);
         }
 
         const runTranslationPass = async (passName) => {
-            if (!isRunValid()) return { translatedCount: 0, totalTokens: 0 };
+            if (!isRunSessionValid()) return { translatedCount: 0, totalTokens: 0 };
+            const passEl = resolveLiveReadmeElement();
+            if (!passEl) return { translatedCount: 0, totalTokens: 0 };
+            const passState = getReadmeElementState(passEl);
             const tasks = (partialCacheApplied
-                ? collectReadmeUntranslatedTasks(readmeEl, state.originalHtml, providerConfig.signature)
-                : collectReadmeTextTasks(readmeEl))
+                ? collectReadmeUntranslatedTasks(passEl, passState.originalHtml || state.originalHtml, providerConfig.signature)
+                : collectReadmeTextTasks(passEl))
                 .filter((task) => !isLikelyOpaqueReadmeLabel(task.normalizedText, task.node))
                 .filter((task) => !isLikelyTechnicalReadmeText(task.normalizedText, task.node));
             addReadmeDebugEvent(debugContext, 'pass_start', {
@@ -5206,18 +5590,11 @@ var GhcnMaintenance = (() => {
                 taskCount: tasks.length,
                 concurrency: README_CONFIG.TRANSLATION_CONCURRENCY,
                 progressive: Boolean(FeatureSet.readme_enable_progressive),
-                tasks: tasks.slice(0, 24).map((task) => describeReadmeDebugTask(task, readmeEl)),
+                tasks: tasks.slice(0, 24).map((task) => describeReadmeDebugTask(task, passEl)),
             });
             if (!tasks.length) return { translatedCount: 0, totalTokens: 0 };
 
             const uniqueTexts = [...new Set(tasks.map(task => task.normalizedText))];
-            const tasksByText = new Map();
-            tasks.forEach((task) => {
-                if (!tasksByText.has(task.normalizedText)) {
-                    tasksByText.set(task.normalizedText, []);
-                }
-                tasksByText.get(task.normalizedText).push(task);
-            });
 
             let passTranslatedCount = 0;
             let passTokens = 0;
@@ -5227,28 +5604,39 @@ var GhcnMaintenance = (() => {
                 const groupSize = usesAiBatchLimits
                     ? README_CONFIG.OPENAI_PROGRESSIVE_GROUP_SIZE
                     : README_CONFIG.PROGRESSIVE_GROUP_SIZE;
-                const groups = buildProgressiveTaskGroups(readmeEl, tasks, groupSize);
+                const maxGroupItems = usesAiBatchLimits
+                    ? README_CONFIG.OPENAI_MAX_BATCH_ITEMS
+                    : README_CONFIG.MAX_BATCH_ITEMS;
+                const maxGroupChars = usesAiBatchLimits
+                    ? README_CONFIG.OPENAI_MAX_BATCH_CHARS
+                    : README_CONFIG.MAX_BATCH_CHARS;
+                const groups = buildProgressiveTaskGroups(passEl, tasks, groupSize, maxGroupItems, maxGroupChars);
 
                 const groupResults = await mapWithConcurrency(
                     groups,
                     README_CONFIG.TRANSLATION_CONCURRENCY,
                     async (group, index) => {
-                        if (!isRunValid()) {
+                        if (!isRunSessionValid()) {
                             return { applied: 0, tokens: 0 };
                         }
                         const groupTexts = [...new Set(group.map(task => task.normalizedText))];
                         const { translatedMap, totalTokens: groupTokens } = await translateTextsWithProvider(
                             groupTexts,
                             providerConfig,
-                            { debugContext, debugPhase: passName, debugBatchIndex: index, concurrency: 1, shouldCancel: () => !isRunValid() },
+                            { debugContext, debugPhase: passName, debugBatchIndex: index, concurrency: 1, shouldCancel: () => !isRunSessionValid() },
                         );
 
-                        // 软导航与开关防重入校验：若网络请求期间用户已跳转、关闭开关或节点已卸载，安全放弃本次 DOM 回填
-                        if (!readmeEl.isConnected || window.location.href !== expectedHref || !isRunValid()) {
+                        // 软导航与开关防重入校验：若网络请求期间用户已跳转或关闭开关，安全放弃本次 DOM 回填
+                        if (!isRunSessionValid()) {
+                            return { applied: 0, tokens: groupTokens };
+                        }
+                        const targetEl = resolveLiveReadmeElement();
+                        if (!targetEl) {
                             return { applied: 0, tokens: groupTokens };
                         }
 
-                        const applied = applyReadmeTaskTranslations(readmeEl, group, translatedMap);
+                        recordAppliedTranslations(translatedMap);
+                        const applied = applyReadmeTaskTranslations(targetEl, group, translatedMap);
                         addReadmeDebugEvent(debugContext, 'group_applied', {
                             pass: passName,
                             batch: index,
@@ -5256,7 +5644,7 @@ var GhcnMaintenance = (() => {
                             applied,
                             tokens: groupTokens,
                         });
-                        if (index < groups.length - 1 && isRunValid()) await waitForNextPaint();
+                        if (index < groups.length - 1 && isRunSessionValid()) await waitForNextPaint();
                         return { applied, tokens: groupTokens };
                     },
                 );
@@ -5268,15 +5656,29 @@ var GhcnMaintenance = (() => {
                 const { translatedMap, totalTokens: tokens } = await translateTextsWithProvider(
                     uniqueTexts,
                     providerConfig,
-                    { debugContext, debugPhase: passName, debugBatchIndex: 0, shouldCancel: () => !isRunValid() },
+                    { debugContext, debugPhase: passName, debugBatchIndex: 0, shouldCancel: () => !isRunSessionValid() },
                 );
                 passTokens += tokens;
 
-                if (!isRunValid()) {
+                if (!isRunSessionValid()) {
+                    return { translatedCount: 0, totalTokens: passTokens };
+                }
+                const targetEl = resolveLiveReadmeElement();
+                if (!targetEl) {
                     return { translatedCount: 0, totalTokens: passTokens };
                 }
 
-                passTranslatedCount += applyReadmeTextGroupTranslations(readmeEl, tasksByText, uniqueTexts, translatedMap);
+                recordAppliedTranslations(translatedMap);
+                const liveTasksByText = new Map();
+                collectReadmeTextTasks(targetEl)
+                    .filter((task) => !isLikelyTechnicalReadmeText(task.normalizedText, task.node))
+                    .forEach((task) => {
+                        if (!liveTasksByText.has(task.normalizedText)) {
+                            liveTasksByText.set(task.normalizedText, []);
+                        }
+                        liveTasksByText.get(task.normalizedText).push(task);
+                    });
+                passTranslatedCount += applyReadmeTextGroupTranslations(targetEl, liveTasksByText, uniqueTexts, translatedMap);
             }
 
             addReadmeDebugEvent(debugContext, 'pass_end', {
@@ -5291,7 +5693,7 @@ var GhcnMaintenance = (() => {
         translatedCount += firstPass.translatedCount;
         totalTokens += firstPass.totalTokens;
 
-        if (!isRunValid()) {
+        if (!isRunSessionValid()) {
             return;
         }
 
@@ -5299,38 +5701,47 @@ var GhcnMaintenance = (() => {
         // 逐条重试收尾。以“无进展即停止 + 最多 maxRetryPasses 轮”双重保险避免空转。
         const maxRetryPasses = 2;
         for (let attempt = 0; attempt < maxRetryPasses; attempt += 1) {
-            if (!isRunValid()) break;
+            if (!isRunSessionValid()) break;
+            const retryEl = resolveLiveReadmeElement();
+            if (!retryEl) break;
+            const retryState = getReadmeElementState(retryEl);
 
-            const remainingTasks = collectReadmeUntranslatedTasks(readmeEl, state.originalHtml, providerConfig.signature)
+            const remainingTasks = collectReadmeUntranslatedTasks(retryEl, retryState.originalHtml || state.originalHtml, providerConfig.signature)
                 .filter((task) => task.node?.isConnected);
             addReadmeDebugEvent(debugContext, 'retry_scan', {
                 attempt,
                 remaining: remainingTasks.length,
-                tasks: remainingTasks.slice(0, 24).map((task) => describeReadmeDebugTask(task, readmeEl)),
+                tasks: remainingTasks.slice(0, 24).map((task) => describeReadmeDebugTask(task, retryEl)),
             });
             if (!remainingTasks.length) break;
             if (attempt === 0) retryMissedCount = remainingTasks.length;
 
             const retryTexts = [...new Set(remainingTasks.map((task) => task.normalizedText))];
-            const retryTasksByText = new Map();
-            remainingTasks.forEach((task) => {
-                if (!retryTasksByText.has(task.normalizedText)) {
-                    retryTasksByText.set(task.normalizedText, []);
-                }
-                retryTasksByText.get(task.normalizedText).push(task);
-            });
 
-            if (!isRunValid()) break;
+            if (!isRunSessionValid()) break;
             const { translatedMap, totalTokens: retryTokens } = await translateTextsWithProvider(
                 retryTexts,
                 providerConfig,
-                { preferSingleItem: true, debugContext, debugPhase: `retry_${attempt + 1}`, shouldCancel: () => !isRunValid() },
+                { preferSingleItem: true, debugContext, debugPhase: `retry_${attempt + 1}`, shouldCancel: () => !isRunSessionValid() },
             );
             totalTokens += retryTokens;
 
-            if (!isRunValid()) break;
+            if (!isRunSessionValid()) break;
+            const liveRetryEl = resolveLiveReadmeElement();
+            if (!liveRetryEl) break;
 
-            const applied = applyReadmeTextGroupTranslations(readmeEl, retryTasksByText, retryTexts, translatedMap);
+            recordAppliedTranslations(translatedMap);
+            const retryTasksByText = new Map();
+            collectReadmeUntranslatedTasks(liveRetryEl, getReadmeElementState(liveRetryEl).originalHtml || state.originalHtml, providerConfig.signature)
+                .filter((task) => task.node?.isConnected)
+                .forEach((task) => {
+                    if (!retryTasksByText.has(task.normalizedText)) {
+                        retryTasksByText.set(task.normalizedText, []);
+                    }
+                    retryTasksByText.get(task.normalizedText).push(task);
+                });
+
+            const applied = applyReadmeTextGroupTranslations(liveRetryEl, retryTasksByText, retryTexts, translatedMap);
             translatedCount += applied;
             addReadmeDebugEvent(debugContext, 'retry_applied', {
                 attempt,
@@ -5341,20 +5752,25 @@ var GhcnMaintenance = (() => {
             if (!applied) break;
         }
 
-        if (!isRunValid()) {
+        if (!isRunSessionValid()) {
             return;
         }
+        const finalEl = resolveLiveReadmeElement();
+        if (!finalEl) {
+            return;
+        }
+        const finalState = getReadmeElementState(finalEl);
 
         if (!translatedCount && !totalTokens && !partialCacheApplied
-            && !collectReadmeUntranslatedTasks(readmeEl, state.originalHtml, providerConfig.signature)
+            && !collectReadmeUntranslatedTasks(finalEl, finalState.originalHtml || state.originalHtml, providerConfig.signature)
                 .some((task) => task.node?.isConnected)) {
-            state.translatedSignature = signature;
-            state.translatedHash = createHash(readmeEl.innerHTML);
-            state.translatedTextHash = getStableReadmeTextHash(readmeEl.innerHTML);
+            finalState.translatedSignature = signature;
+            finalState.translatedHash = createHash(finalEl.innerHTML);
+            finalState.translatedTextHash = getStableReadmeTextHash(finalEl.innerHTML);
             return;
         }
 
-        const remainingTasks = collectReadmeUntranslatedTasks(readmeEl, state.originalHtml, providerConfig.signature)
+        const remainingTasks = collectReadmeUntranslatedTasks(finalEl, finalState.originalHtml || state.originalHtml, providerConfig.signature)
             .filter((task) => task.node?.isConnected);
         const stillMissed = remainingTasks.length;
         addReadmeDebugEvent(debugContext, 'readme_end', {
@@ -5363,19 +5779,19 @@ var GhcnMaintenance = (() => {
             retryMissedCount,
             remaining: stillMissed,
             remainingTasks: remainingTasks.slice(0, 24)
-                .map((task) => describeReadmeDebugTask(task, readmeEl)),
+                .map((task) => describeReadmeDebugTask(task, finalEl)),
         });
-        state.translatedSignature = signature;
-        state.translatedHash = createHash(readmeEl.innerHTML);
-        state.translatedTextHash = getStableReadmeTextHash(readmeEl.innerHTML);
+        finalState.translatedSignature = signature;
+        finalState.translatedHash = createHash(finalEl.innerHTML);
+        finalState.translatedTextHash = getStableReadmeTextHash(finalEl.innerHTML);
 
         if (!stillMissed || translatedCount > 0 || partialCacheApplied) {
             await upsertRepoCachedTranslation(repoCacheKey, {
                 repo: repoInfo?.fullName || '',
                 sourceHash,
-                translatedHtml: readmeEl.innerHTML,
+                translatedHtml: finalEl.innerHTML,
                 complete: !stillMissed,
-                preservedTexts: collectReadmePreservedTexts(readmeEl, providerConfig.signature),
+                preservedTexts: collectReadmePreservedTexts(finalEl, providerConfig.signature),
             }).catch((error) => {
                 if (!isExtensionContextInvalidatedError(error)) {
                     console.warn('[README翻译] 写入仓库缓存失败:', error);
@@ -6249,7 +6665,20 @@ ${renderDarkScopeCss(['[data-color-mode="dark"]', '[data-color-mode="light"][dat
                 const groupSize = usesAiBatchLimits
                     ? README_CONFIG.OPENAI_PROGRESSIVE_GROUP_SIZE
                     : README_CONFIG.PROGRESSIVE_GROUP_SIZE;
-                const groups = buildProgressiveTaskGroupsByBlock(translatedEl, tasks, groupSize, ISSUE_PR_CONFIG.BLOCK_SELECTOR);
+                const maxGroupItems = usesAiBatchLimits
+                    ? README_CONFIG.OPENAI_MAX_BATCH_ITEMS
+                    : README_CONFIG.MAX_BATCH_ITEMS;
+                const maxGroupChars = usesAiBatchLimits
+                    ? README_CONFIG.OPENAI_MAX_BATCH_CHARS
+                    : README_CONFIG.MAX_BATCH_CHARS;
+                const groups = buildProgressiveTaskGroupsByBlock(
+                    translatedEl,
+                    tasks,
+                    groupSize,
+                    ISSUE_PR_CONFIG.BLOCK_SELECTOR,
+                    maxGroupItems,
+                    maxGroupChars,
+                );
 
                 for (let index = 0; index < groups.length; index += 1) {
                     if (!isRunValid()) {
@@ -8926,12 +9355,12 @@ ${renderTldrDarkScopeCss(['[data-color-mode="dark"]', '[data-color-mode="light"]
                 if (typeof resetTldrRuntimeForNavigation === 'function') {
                     resetTldrRuntimeForNavigation();
                 }
-            }
-            if (typeof readmeRuntime === 'object') {
-                readmeRuntime.runEpoch = (readmeRuntime.runEpoch || 0) + 1;
-            }
-            if (typeof issuePrRuntime === 'object') {
-                issuePrRuntime.runEpoch = (issuePrRuntime.runEpoch || 0) + 1;
+                if (typeof readmeRuntime === 'object') {
+                    readmeRuntime.runEpoch = (readmeRuntime.runEpoch || 0) + 1;
+                }
+                if (typeof issuePrRuntime === 'object') {
+                    issuePrRuntime.runEpoch = (issuePrRuntime.runEpoch || 0) + 1;
+                }
             }
             if (!FeatureSet.enable_extension) {
                 if (typeof restoreAllExtensionFeatures === 'function') {

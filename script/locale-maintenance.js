@@ -129,12 +129,22 @@ function samples(filename) {
   if (input.format !== 'ghcn-ui-misses' || input.version !== 1 || !Array.isArray(input.rows)) throw new Error('请提供插件导出的漏译清单。');
   const rows = new Map();
   for (const row of input.rows.slice(0, 2000)) {
-    if (!row || !/^[a-z0-9/_-]{1,100}$/i.test(row.page || '') || !T.collectable(row.text)) continue;
+    const kind = (row?.kind === 'label' || row?.kind === 'title' || row?.kind === 'route') ? row.kind : '';
+    if (!row || !/^[a-z0-9/_-]{1,100}$/i.test(row.page || '') || !T.collectable(row.text, '', {
+      singleWord: kind === 'label' || kind === 'title',
+      route: kind === 'route',
+    })) continue;
     const normalized = T.normalize(row.text);
     const key = row.page + '\n' + normalized;
     const prev = rows.get(key);
+    const mergedKind = kind || prev?.kind || '';
     const addCount = Math.max(1, Math.min(1000, Number(row.count) || 1));
-    rows.set(key, { page: row.page, text: normalized, count: (prev?.count || 0) + addCount });
+    rows.set(key, {
+      page: row.page,
+      text: normalized,
+      ...(mergedKind ? { kind: mergedKind } : {}),
+      count: (prev?.count || 0) + addCount,
+    });
   }
   return [...rows.values()];
 }

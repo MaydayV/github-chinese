@@ -244,6 +244,9 @@
         const newType = detectPageType();
         if (!newType) {
             pageConfig = {};
+            if (FeatureSet.enable_extension && window.location?.hostname === 'github.com' && typeof recordUnmappedRoute === 'function') {
+                recordUnmappedRoute(window.location.pathname);
+            }
             return;
         }
         const typeChanged = newType !== pageConfig.currentPageType;
@@ -269,16 +272,16 @@
             if (typeof resetTldrRuntimeForNavigation === 'function') {
                 resetTldrRuntimeForNavigation();
             }
+            readmeRuntime.runEpoch = (readmeRuntime.runEpoch || 0) + 1;
+            if (typeof issuePrRuntime === 'object') {
+                issuePrRuntime.runEpoch = (issuePrRuntime.runEpoch || 0) + 1;
+            }
         }
         if (!FeatureSet.enable_extension || !document.body) {
             restoreAllExtensionFeatures();
             return;
         }
 
-        readmeRuntime.runEpoch = (readmeRuntime.runEpoch || 0) + 1;
-        if (typeof issuePrRuntime === 'object') {
-            issuePrRuntime.runEpoch = (issuePrRuntime.runEpoch || 0) + 1;
-        }
         updatePageConfig(trigger, true);
         refreshPageObserver();
         scheduleTurboPageTranslation();
@@ -428,6 +431,9 @@
             'details-menu',
             '.Popover',
             '.dropdown-menu',
+            'nav.UnderlineNav',
+            '.AppHeader-localBar',
+            '[data-testid="repository-navigation"]',
         ].join(', ');
         const SEARCH_QUERY_SELECTOR = [
             '#search-suggestions-dialog',
@@ -640,7 +646,7 @@
             // 处理不同标签的元素属性翻译
             switch (node.tagName) {
                 case 'RELATIVE-TIME': // 翻译时间元素
-                    transTimeElement(node.shadowRoot);
+                    transTimeElement(node.shadowRoot || node);
                     return;
 
                 case 'INPUT':
